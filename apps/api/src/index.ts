@@ -217,12 +217,18 @@ const app = new Elysia()
   .patch('/api/profile', ({ headers, body, set }) => {
     const user = requireUser(headers, set)
     if (!user) return { error: 'Authentication required.' }
-    const input = body as Record<string, string>
-    const displayName = input.displayName?.trim()
-    const country = input.country?.trim()
-    const regionCode = input.regionCode?.trim()
-    const preferredLanguage = input.preferredLanguage?.trim()
-    const bio = input.bio?.trim() ?? ''
+    if (!body || typeof body !== 'object' || Array.isArray(body) ||
+        Object.values(body).some((value) => typeof value !== 'string')) {
+      set.status = 400
+      return { error: 'Profile fields must be text.' }
+    }
+    const input = body as Partial<Record<string, string>>
+    const displayName = input.displayName?.trim() ?? user.display_name
+    const username = input.username?.trim().replace(/^@/, '') ?? user.username
+    const country = input.country?.trim() ?? user.country
+    const regionCode = input.regionCode?.trim() ?? user.region_code
+    const preferredLanguage = input.preferredLanguage?.trim() ?? user.preferred_language
+    const bio = input.bio?.trim() ?? user.bio
     const avatarData = input.avatarData ?? user.avatar_data
     const bannerData = input.bannerData ?? user.banner_data
     const validImage = (value: string) => value === '' || (
@@ -233,14 +239,22 @@ const app = new Elysia()
       set.status = 400
       return { error: 'Display name, region, and preferred language are required.' }
     }
+    if (input.username !== undefined && !/^[a-zA-Z0-9_.]{3,24}$/.test(username)) {
+      set.status = 400
+      return { error: 'Use 3–24 letters, numbers, periods, or underscores for the username.' }
+    }
+    if (username !== user.username && db.query('SELECT 1 FROM users WHERE username = ? AND id != ?').get(username, user.id)) {
+      set.status = 409
+      return { error: 'That username is already taken.' }
+    }
     if (typeof avatarData !== 'string' || typeof bannerData !== 'string' || !validImage(avatarData) || !validImage(bannerData)) {
       set.status = 400
       return { error: 'Profile images must be PNG, JPEG, or WebP and no larger than 2 MB.' }
     }
     db.query(`
-      UPDATE users SET display_name = ?, country = ?, region_code = ?, preferred_language = ?, bio = ?, avatar_data = ?, banner_data = ?
+      UPDATE users SET display_name = ?, username = ?, country = ?, region_code = ?, preferred_language = ?, bio = ?, avatar_data = ?, banner_data = ?
       WHERE id = ?
-    `).run(displayName, country, regionCode, preferredLanguage, bio, avatarData, bannerData, user.id)
+    `).run(displayName, username, country, regionCode, preferredLanguage, bio, avatarData, bannerData, user.id)
     const updated = db.query('SELECT * FROM users WHERE id = ?').get(user.id) as UserRow
     return { user: publicUser(updated) }
   })

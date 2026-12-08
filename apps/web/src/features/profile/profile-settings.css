@@ -1,0 +1,140 @@
+.settings-view .profile-page-heading { margin: 0 0 22px; }
+.settings-view .profile-section-heading h2 {
+  margin: 0;
+  font: 800 17px/1.35 Manrope, sans-serif;
+  color: var(--ui-text);
+}
+.settings-view .user-settings-nav button { min-height: 44px; }
+.settings-fields { margin: 0; padding: 0; border: 0; min-inline-size: 0; }
+.settings-view .profile-section-heading { margin-bottom: 10px; padding-bottom: 12px; }
+.settings-view .settings-fields .field-label { margin-block: 12px; }
+.profile-settings-cover {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  min-height: 96px;
+  padding: 12px;
+  background-size: cover;
+  background-position: center;
+}
+.profile-settings-cover::before, .profile-settings-cover::after { pointer-events: none; }
+.cover-image-button { background: var(--ui-surface); }
+.settings-profile-preview { display: flex; align-items: flex-start; gap: 13px; margin-block: 16px; }
+.settings-view .settings-profile-preview .profile-identity { min-width: 0; margin: 0; padding-top: 0; overflow-wrap: anywhere; }
+.settings-profile-preview .profile-preview-meta { display: flex; flex-wrap: wrap; margin-top: 10px; padding-top: 9px; }
+.settings-photo-button, .settings-photo-preview {
+  border: 1px solid var(--ui-border);
+  background: var(--ui-accent-soft);
+  color: var(--ui-text);
+  overflow: hidden;
+}
+.settings-photo-button { width: 48px; height: 48px; cursor: pointer; }
+.settings-photo-preview { width: 92px; height: 92px; font-size: 24px; }
+.settings-photo-button img, .settings-photo-preview img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.settings-picture { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; }
+.settings-picture-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.settings-picture-actions p { flex-basis: 100%; margin: 0; }
+.settings-view .profile-save-bar {
+  right: 24px;
+  bottom: calc(18px + env(safe-area-inset-bottom));
+  left: calc(238px + 24px);
+  padding: 10px 14px;
+  border: 1px solid #9299ac;
+  border-radius: 10px;
+  background: #e9ebf2;
+  box-shadow: 0 8px 22px #20243a24;
+}
+.theme-dark .settings-view .profile-save-bar { background: #1a1a1a; border-color: #515151; }
+.sidebar-collapsed .settings-view .profile-save-bar { left: calc(68px + 20px); }
+.settings-view .profile-save-message strong { font-size: 14px; }
+.settings-view .profile-save-actions .button { min-height: 44px; }
+.settings-view .profile-save-button { background: #08734a; color: #fff; border-color: #08734a; }
+.settings-view .profile-save-button:hover { background: #065b3a; }
+
+.crop-dialog {
+  width: min(560px, calc(100% - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: 22px;
+  overflow: auto;
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  border: 1px solid var(--ui-border-strong);
+  border-radius: 14px;
+  box-shadow: 0 20px 65px #0005;
+}
+.crop-dialog::backdrop { background: #11121a99; }
+.theme-dark .crop-dialog::backdrop { background: #000b; }
+.crop-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
+.crop-header h2 { margin: 0 0 4px; font: 800 22px/1.3 Manrope, sans-serif; }
+.crop-header p { color: var(--ui-secondary); margin: 0; }
+.crop-close { flex: 0 0 44px; min-height: 44px; }
+.crop-content { display: grid; grid-template-columns: minmax(0, 290px) minmax(96px, 1fr); align-items: center; gap: 18px; }
+.crop-stage, .crop-preview {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  overflow: hidden;
+  background: var(--ui-hover);
+}
+.crop-stage { cursor: grab; touch-action: none; border-radius: 8px; }
+.crop-stage:active { cursor: grabbing; }
+.crop-stage:focus-visible { outline: 2px solid #8275ff; outline-offset: 3px; }
+.crop-stage img, .crop-preview img {
+  position: absolute;
+  display: block;
+  max-width: none;
+  max-height: none;
+  user-select: none;
+  pointer-events: none;
+}
+.crop-mask {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(circle closest-side, transparent calc(100% - 2px), white calc(100% - 2px), white 99%, #0008 100%);
+}
+.crop-adjustments { display: grid; gap: 16px; justify-items: start; }
+.crop-preview { width: 72px; border-radius: 50%; }
+.crop-zoom { width: 100%; }
+.crop-zoom label { display: flex; justify-content: space-between; gap: 8px; font-weight: 700; }
+.crop-zoom output { font-variant-numeric: tabular-nums; color: var(--ui-secondary); }
+.crop-zoom input { display: block; margin: 0; width: 100%; min-height: 44px; accent-color: #6557e9; }
+.crop-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; justify-content: flex-end; }
+.crop-actions .button { min-height: 44px; }
+.crop-actions .button:first-child { margin-right: auto; }
+.crop-error { color: var(--ui-danger); margin: 10px 0 0; }
+
+@media (max-width: 980px) {
+  .settings-view .user-settings-layout { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .settings-view .user-settings-nav {
+    position: static;
+    display: flex;
+    flex-wrap: wrap;
+    padding: 0 0 8px;
+    border-bottom: 1px solid var(--ui-border);
+  }
+  .settings-view .user-settings-nav button { width: auto; flex: 0 0 auto; font-size: 12px; }
+}
+@media (max-width: 820px) {
+  .settings-view .profile-save-bar,
+  .sidebar-collapsed .settings-view .profile-save-bar { left: 82px; right: 14px; }
+}
+@media (max-width: 560px) {
+  .settings-view .profile-save-bar,
+  .sidebar-collapsed .settings-view .profile-save-bar { left: 78px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); gap: 8px; }
+  .settings-view .profile-save-bar { flex-wrap: wrap; }
+  .settings-view .text-input, .settings-view .input-prefix input, .settings-view .custom-select-trigger { font-size: 16px; }
+  .crop-dialog { width: calc(100% - 20px); padding: 14px; }
+  .crop-content { grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 12px; }
+  .crop-stage { max-width: 300px; }
+  .crop-adjustments { display: flex; align-items: center; width: 100%; max-width: 300px; gap: 12px; }
+  .crop-preview { flex: 0 0 48px; }
+  .crop-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .crop-actions .button:first-child { grid-column: 1 / -1; justify-self: start; }
+}

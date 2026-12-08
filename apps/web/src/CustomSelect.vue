@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, useId } from 'vue'
 import { Check, ChevronDown } from 'lucide-vue-next'
 
 type Option = { value: string; label: string }
-const props = defineProps<{ modelValue: string; options: Option[]; placeholder?: string }>()
+const props = defineProps<{ modelValue: string; options: Option[]; placeholder?: string; labelledBy?: string }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 const open = ref(false)
 const selected = computed(() => props.options.find((option) => option.value === props.modelValue))
 const root = ref<HTMLElement | null>(null)
+const valueId = useId()
 function onDocumentPointerDown(event: PointerEvent) {
   if (root.value && !root.value.contains(event.target as Node)) open.value = false
 }
@@ -28,9 +29,10 @@ function onKeydown(event: KeyboardEvent) {
 
 <template>
   <div ref="root" class="custom-select" :class="{ 'is-open': open }" @keydown="onKeydown">
-    <button class="custom-select-trigger" type="button" :aria-expanded="open" aria-haspopup="listbox" @click="open = !open">
-      <span>{{ selected?.label ?? placeholder ?? 'Select an option' }}</span>
-      <ChevronDown :size="16" />
+    <button class="custom-select-trigger" type="button" :aria-expanded="open" aria-haspopup="listbox"
+      :aria-labelledby="labelledBy ? labelledBy + ' ' + valueId : undefined" @click="open = !open">
+      <span :id="valueId">{{ selected?.label ?? placeholder ?? 'Select an option' }}</span>
+      <ChevronDown :size="16" aria-hidden="true" />
     </button>
     <div v-if="open" class="custom-select-menu" role="listbox">
       <button

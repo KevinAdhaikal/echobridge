@@ -1,0 +1,34 @@
+:root {
+  --ui-danger: #a72f36;
+  --call-backdrop: #20213188;
+}
+
+.app-shell { --ui-page: #fff; }
+.theme-dark {
+  color-scheme: dark;
+  --ui-page: #000;
+  --ui-surface: #101010;
+  --ui-surface-raised: #171717;
+  --ui-field: #111;
+  --ui-border: #303030;
+  --ui-border-strong: #545454;
+  --ui-text: #f5f5f5;
+  --ui-secondary: #c6c6c6;
+  --ui-muted: #aaa;
+  --ui-hover: #232323;
+  --ui-accent-soft: #241d42;
+  --ui-danger: #ff999e;
+  --call-backdrop: #000a;
+}
+.theme-dark.auth-screen, .theme-dark .auth-form-panel { background: var(--ui-page); }
+.theme-dark .auth-form-panel .text-input,
+.theme-dark .auth-form-panel .input-prefix { background: var(--ui-field); border-color: var(--ui-border-strong); }
+.theme-dark .auth-form-panel .input-prefix input { background: transparent; }
+.app-shell .theme-toggle, .auth-screen .theme-toggle {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+}
+.auth-theme-row { z-index: 1; }
