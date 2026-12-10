@@ -4,6 +4,8 @@ import './style.css'
 import './theme.css'
 import './features/profile/profile-settings.css'
 import './features/calls/voice-call.css'
+import './features/calls/translation-log.css'
+import './features/workspace/workspace-sidebar.css'
 import './button-effects.css'
 
 createApp(App).mount('#app')

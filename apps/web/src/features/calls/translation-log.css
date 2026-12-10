@@ -1,0 +1,90 @@
+.translation-log-button {
+  gap: 6px;
+  min-height: 36px;
+  padding-inline: 9px;
+  font-size: 12px;
+  color: #5145c9;
+  white-space: nowrap;
+}
+.theme-dark .translation-log-button { color: #c4baff; }
+.translation-log-unavailable { color: var(--ui-secondary); font-size: 12px; }
+.call-history-view h2, .translation-log-panel h2 { color: var(--ui-text); font: 800 16px/1.4 Manrope, sans-serif; }
+.call-history-view .history-actions { align-items: center; }
+.history-actions .translation-log-button { flex: none; }
+.recent-panel .call-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+}
+.recent-panel .call-row .translation-log-button { min-width: 49px; }
+.workspace-breadcrumb { color: var(--ui-secondary); font-size: 13px; }
+.translation-log-back { width: fit-content; color: #5145c9; margin-bottom: 12px; }
+.theme-dark .translation-log-back { color: #c4baff; }
+.translation-log-heading { gap: 8px 14px; }
+.translation-log-language {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  padding: 5px 8px;
+  border-radius: 6px;
+  color: #5145c9;
+  background: var(--ui-accent-soft);
+  font-size: 12px;
+  font-weight: 700;
+}
+.theme-dark .translation-log-language { color: #c4baff; }
+.translation-log-panel { overflow: hidden; }
+.translation-log-panel-heading, .translation-log-error { padding: 14px 16px; }
+.translation-log-panel-heading h2 { margin: 0 0 3px; }
+.translation-log-panel-heading p, .translation-log-fallback { color: var(--ui-secondary); font-size: 13px; }
+.translation-log-panel-heading p, .translation-log-entry p { margin: 0; }
+.translation-log-error p { color: var(--ui-danger); }
+.translation-log-entries { list-style: none; padding: 0; margin: 0; }
+.translation-log-entry {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--ui-border);
+  color: var(--ui-text);
+  overflow-wrap: anywhere;
+}
+.translation-log-entry time { color: var(--ui-secondary); font: 700 12px/1.5 'DM Sans', sans-serif; font-variant-numeric: tabular-nums; }
+.translation-log-entry strong { display: block; margin-bottom: 4px; color: #5145c9; font-size: 13px; }
+.theme-dark .translation-log-entry strong { color: #c4baff; }
+.translation-log-entry details { margin-top: 5px; color: var(--ui-secondary); font-size: 13px; }
+.translation-log-entry summary { width: fit-content; cursor: pointer; }
+.translation-log-entry details p { margin-top: 4px; }
+.call-ended-dialog {
+  width: min(390px, calc(100% - 28px));
+  max-height: calc(100dvh - 28px);
+  overflow: auto;
+  padding: 22px;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: 13px;
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  box-shadow: 0 16px 60px #15182455;
+}
+.call-ended-dialog::backdrop { background: var(--call-backdrop); }
+.call-ended-dialog h2 { margin: 0 0 6px; font: 800 22px Manrope, sans-serif; }
+.call-ended-dialog p { margin: 0 0 12px; }
+.call-ended-dialog footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 15px; }
+.call-ended-success {
+  display: grid; place-items: center; width: 40px; height: 40px; margin-bottom: 12px;
+  color: #13714d; background: #e9f7ef; border-radius: 50%;
+}
+.theme-dark .call-ended-success { color: #81d3ad; background: #142f24; }
+.call-ended-meta { color: var(--ui-secondary); font-size: 13px; }
+.call-ended-error { color: var(--ui-danger); }
+
+@media (max-width: 560px) {
+  .translation-log-heading { align-items: flex-start; }
+  .translation-log-entry { grid-template-columns: 45px minmax(0, 1fr); padding: 11px; }
+  .translation-log-entry summary { min-height: 40px; align-content: center; }
+  .translation-log-button, .call-ended-dialog .button { min-height: 44px; }
+  .recent-panel .call-row { grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px; }
+  .recent-panel .call-row .call-status { display: none; }
+  .recent-panel .call-row .call-duration { min-width: 0; }
+  .call-history-view .history-actions { margin-left: 0; flex-wrap: wrap; justify-content: flex-end; }
+}

@@ -6,12 +6,21 @@ import ProfileSettings from './features/profile/ProfileSettings.vue'
 import { editableProfile, initialsFor } from './features/profile/profile'
 import type { LanguageOption, Profile, ProfileImage, ProfileResponse } from './features/profile/profile'
 import VoiceCall from './features/calls/VoiceCall.vue'
+import CallEnded from './features/calls/CallEnded.vue'
+import CallHistory from './features/calls/CallHistory.vue'
+import CallLogButton from './features/calls/CallLogButton.vue'
+import CallTranslationLog from './features/calls/CallTranslationLog.vue'
+import { callTypeLabel, formatCallOffset } from './features/calls/translation-log'
+import type { CallRecord, TranslationLog } from './features/calls/translation-log'
+import WorkspaceSidebar from './features/workspace/WorkspaceSidebar.vue'
+import { contactPresence, isAvailable, presenceLabel } from './features/workspace/presence'
+import type { ContactPresence, PresenceSettings } from './features/workspace/presence'
 import {
-  AudioLines, Check, ChevronRight, Menu,
+  AudioLines, Check, ChevronRight,
   Globe2,
-  LayoutDashboard, LogOut, MoreHorizontal, Phone,
+  MoreHorizontal, Phone,
   PhoneCall, PhoneIncoming, PhoneMissed, PhoneOutgoing, PhoneOff,
-  Plus, Search, ShieldCheck, Trash2,
+  Plus, Search, ShieldCheck,
   UserRoundPlus, Users, X,
 } from 'lucide-vue-next'
 
@@ -41,24 +50,32 @@ type Contact = {
   flag: string
   language: string
   languageCode: string
-  status: 'online' | 'busy' | 'offline'
+  status: ContactPresence
+  statusMessage: string
   initials: string
   color: string
   requestId?: number
   avatarData?: string
 }
-type CallRecord = {
-  id: number
-  name: string
-  username: string
-  country: string
-  flag: string
-  status: 'incoming' | 'outgoing' | 'missed'
-  date: string
-  duration: string
-  initials: string
-  color: string
-  avatarData?: string
+type ContactResponse = {
+  id: number; display_name?: string; displayName?: string; username: string; country: string
+  region_code?: string; regionCode?: string; preferred_language?: string; preferredLanguage?: string
+  presence?: string; request_id?: number; avatar_data?: string; avatarData?: string
+  status_message?: string; statusMessage?: string
+}
+type CallResponse = ContactResponse & {
+  direction: CallRecord['status']; duration_seconds: number; created_at: string; has_transcript?: number
+}
+type EndedCall = {
+  participant: Contact
+  clientId: string
+  direction: 'incoming' | 'outgoing'
+  finishedAt: number
+  durationSeconds: number
+  transcript: TranslationLog | null
+  saving: boolean
+  error: string
+  record: CallRecord | null
 }
 
 const languages: LanguageOption[] = [
@@ -83,6 +100,13 @@ const outgoingRequests = ref<Contact[]>([])
 const sentRequests = ref<string[]>([])
 const friendSearchResult = ref<Contact | null>(null)
 const callHistory = ref<CallRecord[]>([])
+const selectedLog = ref<CallRecord | null>(null)
+const endedCall = ref<EndedCall | null>(null)
+const availability = ref<PresenceSettings>({ presence: 'online', statusMessage: '' })
+let contactRequest = 0
+let callHistoryRevision = 0
+let activityUpdate = Promise.resolve()
+let presenceTimer: number | undefined
 
 const activePage = ref('home')
 
@@ -97,6 +121,7 @@ const currentUser = ref<Profile>({
   bannerData: '',
 })
 const profileDraft = ref(editableProfile(currentUser.value))
+const sidebarAccount = computed(() => ({ ...currentUser.value, ...availability.value }))
 const friendViewFilter = ref<'all' | 'online' | 'requests'>('all')
 const friendRequestView = ref<'incoming' | 'outgoing'>('incoming')
 const profileSaving = ref(false)
@@ -116,6 +141,7 @@ const activeCall = ref<Contact | null>(null)
 const incomingCall = ref<Contact | null>(null)
 const callStartedAt = ref<number | null>(null)
 let callDirection: 'incoming' | 'outgoing' = 'outgoing'
+let clientCallId = ''
 const API_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:3001'
 const isAuthenticated = ref(false)
 const authReady = ref(false)
@@ -129,7 +155,6 @@ const authLanguage = ref('id')
 const narrowWorkspace = window.matchMedia('(max-width: 820px)')
 const sidebarCollapsed = ref(narrowWorkspace.matches)
 const theme = ref<'light' | 'dark'>(sessionStorage.getItem('echobridge-theme') === 'dark' ? 'dark' : 'light')
-const userInitials = computed(() => initialsFor(currentUser.value.name))
 const authRegionInfo = computed(() => languages.find((item) => item.code === authRegion.value) ?? languages[0]!)
 const regionSelectOptions = computed(() => languages.map((item) => ({ value: item.code, label: `${item.flag}  ${item.region}` })))
 const languageSelectOptions = computed(() => languages.map((item) => ({ value: item.code, label: item.name })))
@@ -149,7 +174,7 @@ async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T
   return payload as T
 }
 
-function toContact(user: { id: number; display_name?: string; displayName?: string; username: string; country: string; region_code?: string; regionCode?: string; preferred_language?: string; preferredLanguage?: string; presence?: string; request_id?: number; avatar_data?: string; avatarData?: string }): Contact {
+function toContact(user: ContactResponse): Contact {
   const name = user.display_name ?? user.displayName ?? user.username
   const languageCode = user.preferred_language ?? user.preferredLanguage ?? 'en'
   const regionCode = user.region_code ?? user.regionCode ?? 'en'
@@ -165,7 +190,8 @@ function toContact(user: { id: number; display_name?: string; displayName?: stri
     flag: regionOption?.flag ?? '🌍',
     language,
     languageCode,
-    status: user.presence === 'busy' || user.presence === 'offline' ? user.presence : 'online',
+    status: contactPresence(user.presence),
+    statusMessage: user.status_message ?? user.statusMessage ?? '',
     initials: initialsFor(name),
     color: colors[index]!,
     requestId: user.request_id,
@@ -173,26 +199,46 @@ function toContact(user: { id: number; display_name?: string; displayName?: stri
   }
 }
 
+async function refreshContacts() {
+  const request = ++contactRequest
+  const session = sessionStorage.getItem('echobridge-token')
+  const result = await apiRequest<{ friends: ContactResponse[] }>('/api/friends')
+  if (request === contactRequest && session === sessionStorage.getItem('echobridge-token')) {
+    contacts.value = result.friends.map(toContact)
+  }
+}
+
+function durationLabel(seconds: number) {
+  return seconds >= 60 ? `${Math.floor(seconds / 60)} min` : seconds ? `${seconds} sec` : '—'
+}
+
 async function refreshWorkspace() {
-  const [friendsResult, requestsResult, callsResult] = await Promise.all([
-    apiRequest<{ friends: Array<{ id: number; display_name: string; username: string; country: string; region_code: string; preferred_language: string; presence: string; avatar_data?: string }> }>('/api/friends'),
-    apiRequest<{ incoming: Array<{ request_id: number; id: number; display_name: string; username: string; country: string; region_code: string; preferred_language: string; presence: string; avatar_data?: string }>; outgoing: Array<{ request_id: number; id: number; display_name: string; username: string; country: string; region_code: string; preferred_language: string; presence: string; avatar_data?: string }> }>('/api/friend-requests'),
-    apiRequest<{ calls: Array<{ id: number; direction: 'incoming' | 'outgoing' | 'missed'; duration_seconds: number; created_at: string; display_name: string; username: string; country: string; region_code: string; presence: string; avatar_data?: string }> }>('/api/calls'),
+  const session = sessionStorage.getItem('echobridge-token')
+  const callRevision = callHistoryRevision
+  const [requestsResult, callsResult] = await Promise.all([
+    apiRequest<{ incoming: ContactResponse[]; outgoing: ContactResponse[] }>('/api/friend-requests'),
+    apiRequest<{ calls: CallResponse[] }>('/api/calls'),
+    refreshContacts(),
   ])
-  contacts.value = friendsResult.friends.map(toContact)
-  requests.value = requestsResult.incoming.map((request) => toContact({ ...request, request_id: request.request_id }))
-  outgoingRequests.value = requestsResult.outgoing.map((request) => toContact({ ...request, request_id: request.request_id }))
-  sentRequests.value = requestsResult.outgoing.map((request) => request.username.startsWith('@') ? request.username.toLowerCase() : `@${request.username.toLowerCase()}`)
-  callHistory.value = callsResult.calls.map((call) => {
-    const person = toContact({ id: call.id, display_name: call.display_name, username: call.username, country: call.country, region_code: call.region_code, avatar_data: call.avatar_data })
-    return {
-      ...person,
-      id: call.id,
+  if (session !== sessionStorage.getItem('echobridge-token')) return
+  requests.value = requestsResult.incoming.map(toContact)
+  outgoingRequests.value = requestsResult.outgoing.map(toContact)
+  sentRequests.value = outgoingRequests.value.map((request) => request.username.toLowerCase())
+  if (callRevision === callHistoryRevision) {
+    callHistory.value = callsResult.calls.map((call) => ({
+      ...toContact(call),
       status: call.direction,
-      date: new Date(call.created_at).toLocaleString(),
-      duration: call.duration_seconds >= 60 ? `${Math.floor(call.duration_seconds / 60)} min` : call.duration_seconds ? `${call.duration_seconds} sec` : '—',
-    }
-  })
+      date: new Date(call.created_at.replace(' ', 'T') + 'Z').toLocaleString(),
+      duration: durationLabel(call.duration_seconds),
+      hasTranscript: Boolean(call.has_transcript),
+    }))
+  }
+}
+
+function beginSession(user: ProfileResponse) {
+  availability.value = { presence: user.presence ?? 'online', statusMessage: user.statusMessage ?? '' }
+  applyUser(user)
+  isAuthenticated.value = true
 }
 
 function applyUser(user: ProfileResponse, resetDraft = true) {
@@ -207,7 +253,6 @@ function applyUser(user: ProfileResponse, resetDraft = true) {
     bannerData: user.bannerData ?? '',
   }
   if (resetDraft) profileDraft.value = editableProfile(currentUser.value)
-  isAuthenticated.value = true
 }
 
 function changeAuthMode(mode: 'login' | 'register') {
@@ -233,12 +278,12 @@ async function submitAuth() {
           preferredLanguage: authLanguage.value,
         }
       : { email: authForm.value.email, password: authForm.value.password }
-    const result = await apiRequest<{ token: string; user: { displayName: string; username: string; country: string; regionCode: string; preferredLanguage: string; bio?: string; avatarData?: string; bannerData?: string } }>(path, {
+    const result = await apiRequest<{ token: string; user: ProfileResponse }>(path, {
       method: 'POST',
       body: JSON.stringify(body),
     })
     sessionStorage.setItem('echobridge-token', result.token)
-    applyUser(result.user)
+    beginSession(result.user)
     await refreshWorkspace()
     activePage.value = 'home'
   } catch (error) {
@@ -291,6 +336,10 @@ async function signOut() {
   sessionStorage.removeItem('echobridge-token')
   activeCall.value = null
   callStartedAt.value = null
+  selectedLog.value = null
+  endedCall.value = null
+  contacts.value = []
+  callHistory.value = []
   isAuthenticated.value = false
   authForm.value.password = ''
   changeAuthMode('login')
@@ -307,6 +356,8 @@ function updateSidebarLayout(event: MediaQueryListEvent) {
 
 onMounted(async () => {
   narrowWorkspace.addEventListener('change', updateSidebarLayout)
+  window.addEventListener('focus', refreshVisiblePresence)
+  presenceTimer = window.setInterval(refreshVisiblePresence, 15000)
   sweetAlertAvailable.value = Boolean(window.Swal)
   const token = sessionStorage.getItem('echobridge-token')
   if (!token) {
@@ -314,16 +365,21 @@ onMounted(async () => {
     return
   }
   try {
-    const result = await apiRequest<{ user: { displayName: string; username: string; country: string; regionCode: string; preferredLanguage: string; bio?: string; avatarData?: string; bannerData?: string } }>('/api/auth/me')
-    applyUser(result.user)
-    await updatePresence('online')
+    const result = await apiRequest<{ user: ProfileResponse }>('/api/auth/me')
+    beginSession(result.user)
+    void setCallActivity(false)
+    await refreshWorkspace().catch(() => notify('Could not load workspace', 'Refresh the page to try again.', 'error'))
   } catch {
     sessionStorage.removeItem('echobridge-token')
   } finally {
     authReady.value = true
   }
 })
-onBeforeUnmount(() => narrowWorkspace.removeEventListener('change', updateSidebarLayout))
+onBeforeUnmount(() => {
+  narrowWorkspace.removeEventListener('change', updateSidebarLayout)
+  window.removeEventListener('focus', refreshVisiblePresence)
+  window.clearInterval(presenceTimer)
+})
 
 const profileDirty = computed(() =>
   profileDraft.value.name !== currentUser.value.name ||
@@ -336,29 +392,47 @@ const preferredLanguage = computed(() => languages.find((item) => item.code === 
 const filteredContacts = computed(() => contacts.value.filter((contact) =>
   `${contact.name} ${contact.username} ${contact.country}`.toLowerCase().includes(searchQuery.value.toLowerCase()),
 ))
-const visibleFriends = computed(() => filteredContacts.value.filter((contact) => friendViewFilter.value === 'all' || (friendViewFilter.value === 'online' && contact.status === 'online')))
+const visibleFriends = computed(() => filteredContacts.value.filter((contact) => friendViewFilter.value === 'all' || (friendViewFilter.value === 'online' && isAvailable(contact.status))))
 const visibleFriendRequests = computed(() => friendRequestView.value === 'incoming' ? requests.value : outgoingRequests.value)
 
 function go(page: string) {
   activePage.value = page
   searchQuery.value = ''
+  selectedLog.value = null
   if (narrowWorkspace.matches) sidebarCollapsed.value = true
 }
-function updatePresence(presence: 'online' | 'busy' | 'offline') {
-  return apiRequest('/api/presence', {
-    method: 'PATCH',
-    body: JSON.stringify({ presence }),
-  }).then(() => refreshWorkspace()).catch((error) => {
-    authError.value = error instanceof Error ? error.message : 'Could not update presence.'
-  })
+
+function refreshVisiblePresence() {
+  if (isAuthenticated.value && document.visibilityState === 'visible') void refreshContacts().catch(() => {})
 }
+
+async function savePresence(changes: Partial<PresenceSettings>) {
+  const session = sessionStorage.getItem('echobridge-token')
+  const result = await apiRequest<PresenceSettings>('/api/presence', {
+    method: 'PATCH', body: JSON.stringify(changes),
+  })
+  if (session === sessionStorage.getItem('echobridge-token')) {
+    availability.value = { presence: result.presence, statusMessage: result.statusMessage }
+  }
+}
+
+function setCallActivity(inCall: boolean) {
+  const session = sessionStorage.getItem('echobridge-token')
+  activityUpdate = activityUpdate.then(async () => {
+    if (session && sessionStorage.getItem('echobridge-token') === session) {
+      await apiRequest('/api/presence', { method: 'PATCH', body: JSON.stringify({ inCall }) })
+    }
+  }).catch(() => {})
+  return activityUpdate
+}
+
 function startCall(contact: Contact, direction: 'incoming' | 'outgoing' = 'outgoing') {
-  if (activeCall.value || (direction === 'outgoing' && contact.status !== 'online')) return
+  if (activeCall.value || endedCall.value || (direction === 'outgoing' && !isAvailable(contact.status))) return
+  clientCallId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
   activeCall.value = contact
   callStartedAt.value = null
   callDirection = direction
   incomingCall.value = null
-  void updatePresence('busy')
 }
 function acceptIncomingCall() {
   const caller = incomingCall.value
@@ -370,27 +444,96 @@ function declineIncomingCall() {
   incomingCall.value = null
 }
 function connectCall() {
-  if (activeCall.value && callStartedAt.value === null) callStartedAt.value = Date.now()
+  if (!activeCall.value || callStartedAt.value !== null) return
+  callStartedAt.value = Date.now()
+  void setCallActivity(true)
 }
-async function endCall() {
+
+function endCall(transcript: TranslationLog | null) {
   const participant = activeCall.value
   const startedAt = callStartedAt.value
-  const direction = callDirection
   if (!participant) return
   activeCall.value = null
   callStartedAt.value = null
-  void updatePresence('online')
   if (startedAt === null) return
+  void setCallActivity(false)
+  const finishedAt = Date.now()
+  const lastOffset = transcript?.entries.reduce((last, entry) => Math.max(last, entry.offsetSeconds), 0) ?? 0
+  endedCall.value = {
+    participant, clientId: clientCallId, direction: callDirection, finishedAt, transcript,
+    durationSeconds: Math.max(lastOffset, Math.floor((finishedAt - startedAt) / 1000)),
+    saving: false, error: '', record: null,
+  }
+  void persistEndedCall()
+}
+
+async function persistEndedCall() {
+  const ended = endedCall.value
+  if (!ended || ended.saving || ended.record) return
+  ended.saving = true
+  ended.error = ''
   try {
-    await apiRequest('/api/calls', {
+    const saved = await apiRequest<{ id: number; hasTranscript: boolean }>('/api/calls', {
       method: 'POST',
-      body: JSON.stringify({ recipientId: participant.id, direction, durationSeconds: Math.max(0, Math.round((Date.now() - startedAt) / 1000)) }),
+      body: JSON.stringify({
+        recipientId: ended.participant.id, direction: ended.direction, durationSeconds: ended.durationSeconds,
+        clientId: ended.clientId, transcript: ended.transcript ?? undefined,
+      }),
     })
-    await refreshWorkspace()
-  } catch (error) {
-    notify('Could not save call history', error instanceof Error ? error.message : 'Try again later.', 'error')
+    if (endedCall.value !== ended) return
+    const record: CallRecord = {
+      ...ended.participant,
+      id: saved.id,
+      status: ended.direction,
+      date: new Date(ended.finishedAt).toLocaleString(),
+      duration: durationLabel(ended.durationSeconds),
+      hasTranscript: saved.hasTranscript,
+    }
+    ended.record = record
+    callHistoryRevision++
+    callHistory.value = [record, ...callHistory.value.filter((other) => other.id !== record.id)]
+  } catch (cause) {
+    ended.error = cause instanceof Error ? cause.message : 'Could not save the call. Try again.'
+  } finally {
+    ended.saving = false
   }
 }
+
+function languageName(code: string) {
+  return languages.find((language) => language.code === code)?.name ?? code
+}
+
+function openLog(call: CallRecord) {
+  go('calls')
+  selectedLog.value = call
+}
+
+function closeEndedCall(open: boolean) {
+  const record = endedCall.value?.record
+  endedCall.value = null
+  if (open && record?.hasTranscript) openLog(record)
+  else go('calls')
+}
+
+async function loadTranslationLog(id: number, signal: AbortSignal) {
+  const saved = await apiRequest<{ transcript: TranslationLog }>(`/api/calls/${id}/transcript`, { signal })
+  return saved.transcript
+}
+
+function contactForCall(call: CallRecord) {
+  return contacts.value.find((contact) => contact.username === call.username)
+}
+
+function canRedial(call: CallRecord) {
+  const contact = contactForCall(call)
+  return Boolean(contact && isAvailable(contact.status))
+}
+
+function redial(call: CallRecord) {
+  const contact = contactForCall(call)
+  if (contact) startCall(contact)
+}
+
 async function acceptRequest(person: Contact) {
   if (!person.requestId) return
   try {
@@ -433,9 +576,10 @@ async function removeFriend(person: Contact) {
   }, 'Remove friend', true)
 }
 async function deleteCall(call: CallRecord) {
-  askConfirmation('Delete call record?', `The call record with ${call.name} will be permanently removed.`, async () => {
+  askConfirmation('Delete call record?', `The call record with ${call.name} and your translation log for it will be removed from your history.`, async () => {
     try {
       await apiRequest(`/api/calls/${call.id}`, { method: 'DELETE' })
+      callHistoryRevision++
       await refreshWorkspace()
       notify('Call record deleted', 'The call history has been updated.')
     } catch (error) {
@@ -532,53 +676,18 @@ function cancelProfileChanges() {
   profileDraft.value = editableProfile(currentUser.value)
   profileSaveError.value = ''
 }
-function statusLabel(status: Contact['status']) {
-  return status === 'busy' ? 'In a call' : status[0]!.toUpperCase() + status.slice(1)
-}
-function callTypeLabel(status: CallRecord['status']) {
-  return status === 'missed' ? 'Missed call' : status === 'incoming' ? 'Incoming call' : 'Outgoing call'
-}
 </script>
 
 <template>
   <div v-if="authReady && isAuthenticated" :class="['app-shell', { 'sidebar-collapsed': sidebarCollapsed, 'theme-dark': theme === 'dark' }]">
-    <aside :class="['sidebar', { collapsed: sidebarCollapsed }]">
-      <button class="brand" type="button" @click="go('home')" aria-label="EchoBridge home">
-        <span class="brand-mark"><AudioLines :size="22" :stroke-width="2.4" /></span>
-        <span class="brand-name">echo<span>bridge</span></span>
-      </button>
-
-      <div class="sidebar-label">WORKSPACE</div>
-      <nav class="primary-nav" aria-label="Main navigation">
-        <button :class="['nav-item', { active: activePage === 'home' }]" aria-label="Overview" @click="go('home')">
-          <LayoutDashboard :size="18" /><span>Overview</span>
-        </button>
-        <button :class="['nav-item', { active: activePage === 'contacts' }]" aria-label="Friends" @click="go('contacts')">
-          <Users :size="18" /><span>Friends</span>
-        </button>
-        <button :class="['nav-item', { active: activePage === 'calls' }]" aria-label="Call history" @click="go('calls')">
-          <Phone :size="18" /><span>Call history</span>
-        </button>
-      </nav>
-
-      <div class="sidebar-spacer"></div>
-      <div class="account-card">
-        <div class="account-profile-row">
-          <button class="account-profile" type="button" aria-label="User settings" @click="go('profile')" :class="{ active: activePage === 'profile' }">
-            <span class="avatar avatar-user account-avatar">
-              <img v-if="currentUser.avatarData" :src="currentUser.avatarData" alt="" />
-              <span v-else>{{ userInitials }}</span>
-            </span>
-            <span class="account-info"><strong>{{ currentUser.name }}</strong><small>{{ currentUser.username }}</small></span>
-          </button>
-          <button class="account-logout-icon" type="button" aria-label="Sign out" title="Sign out" @click="confirmSignOut"><LogOut :size="17" /></button>
-        </div>
-      </div>
-    </aside>
+    <WorkspaceSidebar :collapsed="sidebarCollapsed" :page="activePage" :account="sidebarAccount"
+      :save-presence="savePresence" @toggle="sidebarCollapsed = !sidebarCollapsed" @navigate="go" @signout="confirmSignOut" />
 
     <main class="main-area">
       <header class="topbar">
-        <div class="breadcrumb"><button class="icon-button sidebar-toggle" type="button" aria-label="Toggle sidebar" @click="sidebarCollapsed = !sidebarCollapsed"><Menu :size="19" /></button></div>
+        <div class="workspace-breadcrumb">{{ activePage === 'home' ? 'Overview'
+          : activePage === 'contacts' ? 'Friends' : activePage === 'profile' ? 'User Settings'
+          : selectedLog ? 'Call history / Translation log' : 'Call history' }}</div>
         <div class="topbar-actions">
           <ThemeToggle :dark="theme === 'dark'" @toggle="toggleTheme" />
         </div>
@@ -628,7 +737,7 @@ function callTypeLabel(status: CallRecord['status']) {
           <section class="content-grid">
             <div class="panel recent-panel">
               <div class="section-heading">
-                <div><h3>Recent calls</h3><p>Your conversations, at a glance.</p></div>
+                <div><h3>Recent calls</h3><p>Open a translation log from a recent call.</p></div>
                 <button class="text-button" type="button" @click="go('calls')">View all <ChevronRight :size="15" /></button>
               </div>
               <div class="call-list">
@@ -644,7 +753,8 @@ function callTypeLabel(status: CallRecord['status']) {
                     <PhoneMissed v-else :size="14" />
                     <span>{{ callTypeLabel(call.status) }}</span>
                   </div>
-                  <span class="call-duration">{{ call.duration }}</span>
+                  <CallLogButton v-if="call.hasTranscript" :contact="call.name" compact @open="openLog(call)" />
+                  <span v-else class="call-duration">{{ call.duration }}</span>
                 </div>
                 <div v-if="callHistory.length === 0" class="empty-inline">No calls yet. Your call activity will appear here.</div>
               </div>
@@ -663,12 +773,12 @@ function callTypeLabel(status: CallRecord['status']) {
                     <i :class="['presence', `presence-${person.status}`]"></i>
                   </span>
                   <div class="person-main"><strong>{{ person.name }}</strong><small>{{ person.flag }} {{ person.country }}</small></div>
-                  <button class="round-call-button" type="button" :disabled="person.status !== 'online'" :aria-label="`Call ${person.name}`" @click="startCall(person)"><Phone :size="15" /></button>
+                  <button class="round-call-button" type="button" :disabled="!isAvailable(person.status)" :aria-label="`Call ${person.name}`" @click="startCall(person)"><Phone :size="15" /></button>
                 </div>
               </div>
             </div>
           </section>
-          <div class="footer-note"><ShieldCheck :size="14" /> Your conversations are personal. EchoBridge doesn't store call transcripts in this prototype.</div>
+          <div class="footer-note"><ShieldCheck :size="14" /> Your saved translation logs are private to your account.</div>
         </template>
 
         <template v-else-if="activePage === 'contacts'">
@@ -694,9 +804,11 @@ function callTypeLabel(status: CallRecord['status']) {
                   <span v-else>{{ person.initials }}</span>
                   <i :class="['presence', `presence-${person.status}`]"></i>
                 </span>
-                <div class="friend-list-person"><strong>{{ person.name }}</strong><small>{{ person.username }} <span>·</span> {{ person.flag }} {{ person.country }}</small></div>
-                <span :class="['friend-presence', `friend-presence-${person.status}`]"><i></i>{{ statusLabel(person.status) }}</span>
-                <button class="friend-call-action" type="button" :disabled="person.status !== 'online'" :aria-label="`Call ${person.name}`" title="Start voice call" @click="startCall(person)"><Phone :size="17" /></button>
+                <div class="friend-list-person"><strong>{{ person.name }}</strong><small>{{ person.username }} <span>·</span> {{ person.flag }} {{ person.country }}</small>
+                  <small v-if="person.statusMessage" class="friend-custom-status" :title="person.statusMessage">{{ person.statusMessage }}</small>
+                </div>
+                <span :class="['friend-presence', `friend-presence-${person.status}`]"><i></i>{{ presenceLabel(person.status) }}</span>
+                <button class="friend-call-action" type="button" :disabled="!isAvailable(person.status)" :aria-label="`Call ${person.name}`" title="Start voice call" @click="startCall(person)"><Phone :size="17" /></button>
                 <button class="friend-more-action" type="button" :aria-label="`Remove ${person.name}`" title="Remove friend" @click="removeFriend(person)"><MoreHorizontal :size="18" /></button>
               </div>
               <div v-if="visibleFriends.length === 0" class="friends-empty">
@@ -737,33 +849,10 @@ function callTypeLabel(status: CallRecord['status']) {
         
 
         <template v-else-if="activePage === 'calls'">
-          <section class="page-heading-row">
-            <div><div class="eyebrow"><span class="eyebrow-line"></span> YOUR CONVERSATIONS</div><h1>Call history</h1><p class="page-subtitle">The people you've connected with recently.</p></div>
-          </section>
-          <div class="panel call-history-panel">
-            <div class="section-heading"><div><h3>All calls</h3><p>Call details only. No audio or transcript recordings.</p></div><span class="toolbar-count">{{ callHistory.length }} records</span></div>
-            <div v-if="callHistory.length === 0" class="empty-inline">No call activity yet. Calls you make will be listed here.</div>
-            <div v-for="call in callHistory" :key="call.id" class="request-row history-request-row">
-              <span :class="['avatar avatar-medium', `avatar-${call.color}`]">
-                <img v-if="call.avatarData" :src="call.avatarData" alt="" />
-                <span v-else>{{ call.initials }}</span>
-              </span>
-              <div class="person-main">
-                <strong>{{ call.name }}</strong>
-                <small>{{ call.flag }} {{ call.country }} · {{ call.date }} · {{ call.duration }}</small>
-              </div>
-              <div :class="['call-status', `call-${call.status}`]">
-                <PhoneIncoming v-if="call.status === 'incoming'" :size="14" />
-                <PhoneOutgoing v-else-if="call.status === 'outgoing'" :size="14" />
-                <PhoneMissed v-else :size="14" />
-                <span>{{ callTypeLabel(call.status) }}</span>
-              </div>
-              <div class="request-actions history-actions">
-                <button class="icon-button small-button" type="button" :disabled="!contacts.some((contact) => contact.username === call.username)" :aria-label="`Call ${call.name}`" @click="startCall(contacts.find((contact) => contact.username === call.username)!)"><Phone :size="16" /></button>
-                <button class="icon-button small-button" type="button" :aria-label="`Delete call with ${call.name}`" title="Delete call record" @click="deleteCall(call)"><Trash2 :size="15" /></button>
-              </div>
-            </div>
-          </div>
+          <CallTranslationLog v-if="selectedLog" :call="selectedLog" :load="loadTranslationLog"
+            :language-name="languageName" @back="selectedLog = null" />
+          <CallHistory v-else :calls="callHistory" :can-call="canRedial"
+            @open="openLog" @call="redial" @remove="deleteCall" />
         </template>
 
         <ProfileSettings v-else-if="activePage === 'profile'" v-model:draft="profileDraft"
@@ -828,9 +917,13 @@ function callTypeLabel(status: CallRecord['status']) {
       </section>
     </div>
 
-    <VoiceCall v-if="activeCall" :key="activeCall.id" :participant="activeCall" :language="preferredLanguage"
+    <VoiceCall v-if="activeCall" :key="clientCallId" :participant="activeCall" :language="preferredLanguage"
       :connected-at="callStartedAt" :dark="theme === 'dark'" @connect="connectCall"
       @end="endCall" @toggle-theme="toggleTheme" />
+    <CallEnded v-if="endedCall" :contact="endedCall.participant.name" :duration="formatCallOffset(endedCall.durationSeconds)"
+      :language="endedCall.transcript ? languageName(endedCall.transcript.targetLanguage) : ''"
+      :saving="endedCall.saving" :error="endedCall.error" :has-transcript="Boolean(endedCall.record?.hasTranscript)"
+      @retry="persistEndedCall" @close="closeEndedCall(false)" @open="closeEndedCall(true)" />
 
     <svg class="button-filter" aria-hidden="true">
       <defs>

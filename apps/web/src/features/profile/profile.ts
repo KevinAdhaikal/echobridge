@@ -1,3 +1,5 @@
+import type { Presence } from '../workspace/presence'
+
 export type Profile = {
   name: string
   username: string
@@ -21,6 +23,8 @@ export type ProfileResponse = {
   bio?: string
   avatarData?: string
   bannerData?: string
+  presence?: Presence
+  statusMessage?: string
 }
 
 export type LanguageOption = { code: string; name: string; region: string; flag: string }

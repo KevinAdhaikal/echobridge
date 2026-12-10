@@ -4,6 +4,8 @@ import { AudioLines, Captions, Mic, MicOff, PhoneCall, PhoneOff, Volume2, Volume
 import ThemeToggle from '../../components/ThemeToggle.vue'
 import { sampleFor, updateCaption } from './captions'
 import type { Caption, CaptionRows, Speaker } from './captions'
+import { collectCaption, formatCallOffset } from './translation-log'
+import type { TranslationEntry, TranslationLog } from './translation-log'
 
 const props = defineProps<{
   participant: { name: string; initials: string; language: string; languageCode: string; avatarData?: string }
@@ -11,24 +13,37 @@ const props = defineProps<{
   connectedAt: number | null
   dark: boolean
 }>()
-const emit = defineEmits<{ connect: []; end: []; toggleTheme: [] }>()
+const emit = defineEmits<{ connect: []; end: [transcript: TranslationLog | null]; toggleTheme: [] }>()
 const dialog = ref<HTMLDialogElement>()
 const mute = ref(false)
 const speaker = ref(true)
 const subtitles = ref(true)
 const scenario = ref<'overlap' | 'friend' | 'delayed' | 'failed' | 'waiting'>('overlap')
 const captions = ref<CaptionRows>({})
+const captured = new Map<string, TranslationEntry>()
 const elapsed = ref(0)
 let generation = 0
 let delivery: number | undefined
 let timer: number | undefined
 
 const connected = computed(() => props.connectedAt !== null)
-const duration = computed(() => `${String(Math.floor(elapsed.value / 60)).padStart(2, '0')}:${String(elapsed.value % 60).padStart(2, '0')}`)
+const duration = computed(() => formatCallOffset(elapsed.value))
 const labels = { original: 'Original speech', translated: 'Translated', translating: 'Translating…', unavailable: 'Translation unavailable' }
 
 function receive(caption: Caption, session: number) {
-  if (session === generation && connected.value && subtitles.value) captions.value = updateCaption(captions.value, caption)
+  if (session !== generation || props.connectedAt === null || !subtitles.value) return
+  const rows = updateCaption(captions.value, caption)
+  if (rows === captions.value) return
+  captions.value = rows
+  collectCaption(captured, caption, Math.max(0, Math.floor((Date.now() - props.connectedAt) / 1000)))
+}
+
+function end() {
+  emit('end', captured.size ? {
+    sourceLanguage: props.participant.languageCode,
+    targetLanguage: props.language.code,
+    entries: [...captured.values()],
+  } : null)
 }
 
 function runDemo() {
@@ -65,16 +80,16 @@ function runDemo() {
 }
 
 const speakers: Speaker[] = ['friend', 'self']
-const rows = computed(() => speakers.flatMap((key) => captions.value[key] ? [captions.value[key]] : []))
-const status = computed(() => !connected.value ? 'Subtitles start when the call connects.'
-  : !subtitles.value ? 'Subtitles off.' : 'Waiting for speech…')
+const rows = computed(() => speakers.flatMap((key) => captions.value[key] && (key !== 'self' || !mute.value) ? [captions.value[key]] : []))
+const status = computed(() => !subtitles.value ? 'Subtitles off.'
+  : !connected.value ? 'Subtitles start when the call connects.' : 'Waiting for speech…')
 
 function updateDuration() {
   elapsed.value = props.connectedAt === null ? 0 : Math.max(0, Math.floor((Date.now() - props.connectedAt) / 1000))
 }
 
 watch(() => props.connectedAt, updateDuration)
-watch([connected, subtitles, scenario, mute], runDemo, { immediate: true })
+watch([connected, subtitles, scenario], runDemo, { immediate: true })
 onMounted(() => {
   dialog.value?.showModal()
   timer = window.setInterval(updateDuration, 1000)
@@ -86,7 +101,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <dialog ref="dialog" class="voice-call" aria-labelledby="voice-call-title" @cancel.prevent="emit('end')">
+  <dialog ref="dialog" class="voice-call" aria-labelledby="voice-call-title" @cancel.prevent="end">
     <header class="voice-call-header">
       <div class="voice-call-brand">
         <span class="brand-mark"><AudioLines :size="18" aria-hidden="true" /></span>
@@ -131,15 +146,15 @@ onBeforeUnmount(() => {
         <span><Volume2 v-if="speaker" :size="19" aria-hidden="true" /><VolumeX v-else :size="19" aria-hidden="true" /></span>
         Speaker
       </button>
-      <button class="call-action" type="button" :aria-pressed="subtitles" :disabled="!connected" @click="subtitles = !subtitles">
+      <button class="call-action" type="button" :aria-pressed="subtitles" @click="subtitles = !subtitles">
         <span><Captions :size="19" aria-hidden="true" /></span> Subtitles
       </button>
-      <button class="call-action call-action-end" type="button" @click="emit('end')">
+      <button class="call-action call-action-end" type="button" @click="end">
         <span><PhoneOff :size="19" aria-hidden="true" /></span> {{ connected ? 'End call' : 'Cancel' }}
       </button>
     </footer>
     <div class="voice-call-demo">
-      <p>Demo only. Microphone and live translation are not connected.</p>
+      <p>Demo subtitles. Captured text is saved as a translation log when the call ends.</p>
       <button v-if="!connected" class="button button-primary effect-fill" type="button" @click="emit('connect')">
         <PhoneCall :size="16" aria-hidden="true" /> Simulate connection
       </button>

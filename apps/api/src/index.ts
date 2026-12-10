@@ -1,6 +1,9 @@
 import { Database } from 'bun:sqlite'
 import { cors } from '@elysiajs/cors'
 import { Elysia } from 'elysia'
+import { callRoutes, callSchema } from './features/calls'
+import { presenceRoutes, visiblePresence } from './features/presence'
+import type { Presence } from './features/presence'
 
 type UserRow = {
   id: number
@@ -13,7 +16,9 @@ type UserRow = {
   bio: string
   avatar_data: string
   banner_data: string
-  presence: 'online' | 'busy' | 'offline'
+  presence: Presence
+  status_message: string
+  visible_presence?: Presence | 'busy'
   created_at: string
 }
 
@@ -39,13 +44,15 @@ db.exec(`
     bio TEXT NOT NULL DEFAULT '',
     avatar_data TEXT NOT NULL DEFAULT '',
     banner_data TEXT NOT NULL DEFAULT '',
-    presence TEXT NOT NULL DEFAULT 'online' CHECK (presence IN ('online', 'busy', 'offline')),
+    presence TEXT NOT NULL DEFAULT 'online' CHECK (presence IN ('online', 'idle', 'dnd', 'offline')),
+    status_message TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
 
   CREATE TABLE sessions (
     token TEXT PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    in_call INTEGER NOT NULL DEFAULT 0 CHECK (in_call IN (0, 1)),
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
 
@@ -58,14 +65,7 @@ db.exec(`
     UNIQUE(sender_id, receiver_id)
   );
 
-  CREATE TABLE calls (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    caller_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    recipient_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    direction TEXT NOT NULL CHECK (direction IN ('incoming', 'outgoing', 'missed')),
-    duration_seconds INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-  );
+  ${callSchema}
 `)
 
 const publicUser = (row: UserRow) => ({
@@ -79,6 +79,7 @@ const publicUser = (row: UserRow) => ({
   avatarData: row.avatar_data,
   bannerData: row.banner_data,
   presence: row.presence,
+  statusMessage: row.status_message,
   createdAt: row.created_at,
 })
 
@@ -90,7 +91,7 @@ const publicContact = (row: UserRow) => ({
   regionCode: row.region_code,
   preferredLanguage: row.preferred_language,
   avatarData: row.avatar_data,
-  presence: row.presence,
+  presence: row.visible_presence ?? row.presence,
   createdAt: row.created_at,
 })
 
@@ -122,6 +123,8 @@ const app = new Elysia()
     allowedHeaders: ['Content-Type', 'Authorization'],
     methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
   }))
+  .use(presenceRoutes(db, requireUser))
+  .use(callRoutes(db, requireUser))
   .get('/health', () => ({
     status: 'ok',
     service: 'echobridge-api',
@@ -184,7 +187,6 @@ const app = new Elysia()
     }
     const token = crypto.randomUUID()
     db.query('INSERT INTO sessions (token, user_id) VALUES (?, ?)').run(token, user.id)
-    db.query("UPDATE users SET presence = 'online' WHERE id = ?").run(user.id)
     return { token, user: publicUser(user) }
   })
   .get('/api/auth/me', ({ headers, set }) => {
@@ -196,19 +198,7 @@ const app = new Elysia()
     const user = requireUser(headers, set)
     if (!user) return { error: 'Authentication required.' }
     db.query('DELETE FROM sessions WHERE token = ?').run(user.token)
-    db.query("UPDATE users SET presence = 'offline' WHERE id = ?").run(user.id)
     return { status: 'ok' }
-  })
-  .patch('/api/presence', ({ headers, body, set }) => {
-    const user = requireUser(headers, set)
-    if (!user) return { error: 'Authentication required.' }
-    const presence = (body as { presence?: string }).presence
-    if (!['online', 'busy', 'offline'].includes(presence ?? '')) {
-      set.status = 400
-      return { error: 'Presence must be online, busy, or offline.' }
-    }
-    db.query('UPDATE users SET presence = ? WHERE id = ?').run(presence, user.id)
-    return { status: presence }
   })
   .get('/api/profile', ({ headers, set }) => {
     const user = requireUser(headers, set)
@@ -262,7 +252,7 @@ const app = new Elysia()
     const user = requireUser(headers, set)
     if (!user) return { error: 'Authentication required.' }
     const username = params.username.replace(/^@/, '')
-    const result = db.query('SELECT * FROM users WHERE username = ? AND id != ?').get(username, user.id) as UserRow | null
+    const result = db.query(`SELECT users.*, ${visiblePresence} AS visible_presence FROM users WHERE username = ? AND id != ?`).get(username, user.id) as UserRow | null
     if (!result) {
       set.status = 404
       return { error: 'User not found.' }
@@ -273,12 +263,12 @@ const app = new Elysia()
     const user = requireUser(headers, set)
     if (!user) return { error: 'Authentication required.' }
     const rows = db.query(`
-      SELECT users.* FROM friend_requests
+      SELECT users.*, ${visiblePresence} AS visible_presence FROM friend_requests
       JOIN users ON users.id = CASE WHEN friend_requests.sender_id = ? THEN friend_requests.receiver_id ELSE friend_requests.sender_id END
       WHERE (friend_requests.sender_id = ? OR friend_requests.receiver_id = ?) AND friend_requests.status = 'accepted'
       ORDER BY users.display_name COLLATE NOCASE
     `).all(user.id, user.id, user.id) as UserRow[]
-    return { friends: rows.map(publicContact) }
+    return { friends: rows.map((row) => ({ ...publicContact(row), statusMessage: row.status_message })) }
   })
   .post('/api/friend-requests', ({ headers, body, set }) => {
     const user = requireUser(headers, set)
@@ -309,13 +299,13 @@ const app = new Elysia()
     const user = requireUser(headers, set)
     if (!user) return { error: 'Authentication required.' }
     const incoming = db.query(`
-      SELECT friend_requests.id AS request_id, users.id, users.display_name, users.username, users.country, users.region_code, users.preferred_language, users.presence, users.avatar_data, friend_requests.created_at
+      SELECT friend_requests.id AS request_id, users.id, users.display_name, users.username, users.country, users.region_code, users.preferred_language, ${visiblePresence} AS presence, users.avatar_data, friend_requests.created_at
       FROM friend_requests JOIN users ON users.id = friend_requests.sender_id
       WHERE friend_requests.receiver_id = ? AND friend_requests.status = 'pending'
       ORDER BY friend_requests.created_at DESC
     `).all(user.id)
     const outgoing = db.query(`
-      SELECT friend_requests.id AS request_id, users.id, users.display_name, users.username, users.country, users.region_code, users.preferred_language, users.avatar_data, users.presence, friend_requests.created_at
+      SELECT friend_requests.id AS request_id, users.id, users.display_name, users.username, users.country, users.region_code, users.preferred_language, users.avatar_data, ${visiblePresence} AS presence, friend_requests.created_at
       FROM friend_requests JOIN users ON users.id = friend_requests.receiver_id
       WHERE friend_requests.sender_id = ? AND friend_requests.status = 'pending'
       ORDER BY friend_requests.created_at DESC
@@ -351,44 +341,6 @@ const app = new Elysia()
       WHERE status = 'accepted'
       AND ((sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?))
     `).run(user.id, Number(params.userId), Number(params.userId), user.id)
-    return { status: 'deleted' }
-  })
-  .get('/api/calls', ({ headers, set }) => {
-    const user = requireUser(headers, set)
-    if (!user) return { error: 'Authentication required.' }
-    const calls = db.query(`
-      SELECT calls.*, users.display_name, users.username, users.country, users.region_code, users.presence, users.avatar_data
-      FROM calls JOIN users ON users.id = CASE WHEN calls.caller_id = ? THEN calls.recipient_id ELSE calls.caller_id END
-      WHERE calls.caller_id = ? OR calls.recipient_id = ?
-      ORDER BY calls.created_at DESC
-    `).all(user.id, user.id, user.id)
-    return { calls }
-  })
-  .post('/api/calls', ({ headers, body, set }) => {
-    const user = requireUser(headers, set)
-    if (!user) return { error: 'Authentication required.' }
-    const input = body as { recipientId?: number; direction?: 'incoming' | 'outgoing' | 'missed'; durationSeconds?: number }
-    if (!input.recipientId || !['incoming', 'outgoing', 'missed'].includes(input.direction ?? '')) {
-      set.status = 400
-      return { error: 'Recipient and call direction are required.' }
-    }
-    const recipient = db.query('SELECT id FROM users WHERE id = ?').get(input.recipientId) as { id: number } | null
-    if (!recipient) {
-      set.status = 404
-      return { error: 'Recipient not found.' }
-    }
-    const callerId = input.direction === 'incoming' ? recipient.id : user.id
-    const recipientId = input.direction === 'incoming' ? user.id : recipient.id
-    const inserted = db.query(`
-      INSERT INTO calls (caller_id, recipient_id, direction, duration_seconds) VALUES (?, ?, ?, ?)
-    `).run(callerId, recipientId, input.direction, Math.max(0, input.durationSeconds ?? 0))
-    set.status = 201
-    return { id: Number(inserted.lastInsertRowid) }
-  })
-  .delete('/api/calls/:id', ({ params, headers, set }) => {
-    const user = requireUser(headers, set)
-    if (!user) return { error: 'Authentication required.' }
-    db.query('DELETE FROM calls WHERE id = ? AND (caller_id = ? OR recipient_id = ?)').run(Number(params.id), user.id, user.id)
     return { status: 'deleted' }
   })
   .listen(port)

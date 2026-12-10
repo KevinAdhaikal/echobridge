@@ -43,7 +43,7 @@ The root npm run dev command starts both workspaces with concurrently. The API p
 
 ## Temporary database behavior
 
-The API opens SQLite with an in-memory database. Tables exist only in the API process memory. When the API process stops or restarts, all registered users, sessions, friend relationships, friend requests, profile edits, and call metadata are deleted. No local database file is created.
+The API opens SQLite with an in-memory database. Tables exist only in the API process memory. When the API process stops or restarts, all registered users, sessions, friend relationships, friend requests, profile edits, call metadata, and saved translation logs are deleted. No local database file is created.
 
 The browser keeps the session token in sessionStorage. A token becomes unusable when the API process restarts because the corresponding server-side session has been cleared.
 
@@ -55,9 +55,9 @@ The browser keeps the session token in sessionStorage. A token becomes unusable 
 - Profile editing and language preference updates.
 - Username-based user lookup.
 - Friend requests, accept / decline, list friends, and remove a friend.
-- Call metadata create / list / delete endpoints.
-- Presence states: online, busy, and offline.
-- Responsive sidebar that can collapse and expand.
+- Call history with a private translation log when a call captures subtitles.
+- Availability choices (Online, Idle, Do Not Disturb, and Offline), a custom status for friends, and temporary in-call presence.
+- Responsive sidebar that can collapse and expand from the voice logo.
 - Light and dark themes.
 - Dashboard, contacts, friend requests, call history, profile, and settings screens.
 
@@ -80,15 +80,16 @@ The browser keeps the session token in sessionStorage. A token becomes unusable 
 - DELETE /api/friend-requests/:id
 - GET /api/calls
 - POST /api/calls
+- GET /api/calls/:id/transcript
 - DELETE /api/calls/:id
 
 All routes except /health, registration, and login require a bearer session token.
 
 ## Prototype limitations
 
-The voice-call screen and subtitle content are still a visual demo. Real microphone capture, WebRTC signaling / media, incoming call delivery, live speech recognition, translation, and translated speech synthesis are not implemented yet. Presence is also not yet synchronized between users.
+The voice-call screen and subtitle content use a demo. Real microphone capture, WebRTC signaling / media, incoming call delivery, live speech recognition, translation, and translated speech synthesis are not implemented yet. The Friends list refreshes presence periodically and when the browser regains focus.
 
-This prototype has no messaging, video calls, group calls, saved transcript, or saved audio recording.
+This prototype has no messaging, video calls, group calls, or saved audio recording. Demo translation logs are visible to the signed-in participant who saved them.
 
 ## Database migration path
 
