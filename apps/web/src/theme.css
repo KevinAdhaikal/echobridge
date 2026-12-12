@@ -3,8 +3,6 @@
   --call-backdrop: #20213188;
   --profile-avatar-surface: #f4f4f4;
   --profile-avatar-border: #bcbcbc;
-  --profile-avatar-overlay: #0009;
-  --profile-avatar-overlay-text: #fff;
 }
 
 .app-shell { --ui-page: #fff; }

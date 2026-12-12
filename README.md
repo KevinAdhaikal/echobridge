@@ -59,7 +59,7 @@ The browser keeps the session token in sessionStorage. A token becomes unusable 
 - Call history with a private translation log when a call captures subtitles.
 - Availability choices (Online, Idle, Do Not Disturb, and Offline) shown as colour indicators, and temporary in-call presence.
 - The hamburger button switches the sidebar between full navigation and a compact column of icons with the account avatar.
-- Upload and crop a profile photo or change and remove the banner from My Account. Images save automatically.
+- In My Account, select your avatar to upload and crop a photo. Select an existing photo to replace or remove it. Banner changes save automatically.
 - Light and dark themes.
 - Dashboard, contacts, friend requests, call history, profile, and settings screens.
 

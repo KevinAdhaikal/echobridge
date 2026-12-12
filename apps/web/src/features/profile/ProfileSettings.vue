@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
-import { Camera, Check, Globe2, KeyRound, Languages, UserRound } from 'lucide-vue-next'
+import { Check, Globe2, KeyRound, Languages, UserRound } from 'lucide-vue-next'
 import CustomSelect from '../../CustomSelect.vue'
 import AvatarCropDialog from './AvatarCropDialog.vue'
 import ChangePasswordDialog from './ChangePasswordDialog.vue'
-import ProfileBanner from './ProfileBanner.vue'
+import ProfileImageControl from './ProfileImageControl.vue'
 import { initialsFor } from './profile'
 import type { LanguageOption, PasswordChange, Profile, ProfileDraft, ProfileImage } from './profile'
 
@@ -26,8 +26,6 @@ const sections = [
 ] as const
 const section = ref<typeof sections[number]['id']>('account')
 const passwordOpen = ref(false)
-const avatarPicker = ref<HTMLInputElement>()
-const bannerPicker = ref<HTMLInputElement>()
 const cropSource = ref('')
 const mediaError = ref('')
 const busy = computed(() => props.formSaving || props.mediaSaving)
@@ -52,11 +50,8 @@ async function updateImage(kind: ProfileImage, data: string) {
   }
 }
 
-function selectImage(event: Event, kind: ProfileImage) {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
-  input.value = ''
-  if (!file || busy.value) return
+function selectImage(kind: ProfileImage, file: File) {
+  if (busy.value) return
   mediaError.value = ''
   if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 2 * 1024 * 1024) {
     mediaError.value = 'Choose a PNG, JPEG, or WebP image up to 2 MB.'
@@ -95,26 +90,19 @@ function selectImage(event: Event, kind: ProfileImage) {
       <div class="user-settings-content">
         <template v-if="section === 'account'">
           <section class="panel profile-preview-card" aria-label="Profile preview">
-            <ProfileBanner :source="profile.bannerData" :busy="busy"
-              @change="bannerPicker?.click()" @remove="updateImage('banner', '')" />
+            <div class="profile-cover profile-settings-cover" :class="{ 'has-background': profile.bannerData }"
+              :style="profile.bannerData ? { backgroundImage: `url('${profile.bannerData}')` } : undefined">
+              <ProfileImageControl kind="banner" :source="profile.bannerData" :busy="busy"
+                @select="selectImage" @remove="updateImage($event, '')" />
+            </div>
             <div class="settings-profile-preview">
-              <button class="avatar settings-photo-button" type="button" aria-label="Change profile photo" title="Change profile photo"
-                :disabled="busy" @click="avatarPicker?.click()">
-                <img v-if="profile.avatarData" :src="profile.avatarData" alt="" />
-                <span v-else>{{ initialsFor(draft.name) }}</span>
-                <span class="settings-photo-edit"><Camera :size="16" aria-hidden="true" /></span>
-              </button>
+              <ProfileImageControl kind="avatar" :source="profile.avatarData" :initials="initialsFor(draft.name)" :busy="busy"
+                @select="selectImage" @remove="updateImage($event, '')" />
               <div class="profile-identity">
                 <h2>{{ draft.name || 'Your name' }}</h2>
                 <p>@{{ draft.username }}</p>
                 <p v-if="draft.bio" class="profile-preview-bio">{{ draft.bio }}</p>
               </div>
-            </div>
-            <div class="settings-picture-actions">
-              <button class="button button-quiet" type="button" :disabled="busy" @click="avatarPicker?.click()">
-                <Camera :size="16" aria-hidden="true" /> Change photo
-              </button>
-              <button v-if="profile.avatarData" class="button button-quiet" type="button" :disabled="busy" @click="updateImage('avatar', '')">Remove photo</button>
             </div>
             <div class="profile-preview-meta">
               <span v-if="region"><Globe2 :size="16" aria-hidden="true" /> {{ region.flag }} {{ region.region }}</span>
@@ -165,9 +153,6 @@ function selectImage(event: Event, kind: ProfileImage) {
         <p v-if="mediaError && section === 'account'" class="profile-save-error" role="alert">{{ mediaError }}</p>
       </div>
     </div>
-
-    <input ref="avatarPicker" type="file" accept="image/png,image/jpeg,image/webp" hidden @change="selectImage($event, 'avatar')" />
-    <input ref="bannerPicker" type="file" accept="image/png,image/jpeg,image/webp" hidden @change="selectImage($event, 'banner')" />
 
     <Transition name="profile-save">
       <div v-if="dirty" class="profile-save-bar">
