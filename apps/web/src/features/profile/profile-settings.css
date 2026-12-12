@@ -1,6 +1,6 @@
 .settings-view .profile-page-heading { margin: 0 0 22px; }
-.settings-page-content { padding-left: 24px; padding-right: 24px; }
-.settings-view .user-settings-layout { grid-template-columns: 174px minmax(0, 1fr); gap: 18px; }
+.settings-view .user-settings-layout { grid-template-columns: 206px minmax(0, 1fr); gap: 18px; }
+.settings-view .user-settings-nav { padding-top: 0; }
 .settings-view .profile-section-heading h2 {
   margin: 0;
   font: 800 19px/1.35 Manrope, sans-serif;
@@ -139,8 +139,11 @@
 @media (max-width: 820px) {
   .settings-view .profile-save-bar { left: calc(var(--workspace-sidebar-width) + 14px); right: 14px; }
 }
+@media (max-width: 640px) {
+  .settings-view .user-settings-nav { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .settings-view .user-settings-nav button { white-space: normal; }
+}
 @media (max-width: 560px) {
-  .settings-page-content { padding-inline: 14px; }
   .settings-view .profile-save-bar { left: calc(var(--workspace-sidebar-width) + 10px); right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); gap: 8px; }
   .settings-view .profile-save-bar { flex-wrap: wrap; }
   .settings-view .text-input, .settings-view .input-prefix input, .settings-view .custom-select-trigger { font-size: 16px; }

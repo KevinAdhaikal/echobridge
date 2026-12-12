@@ -2,6 +2,7 @@ import { Database } from 'bun:sqlite'
 import { cors } from '@elysiajs/cors'
 import { Elysia } from 'elysia'
 import { callRoutes, callSchema } from './features/calls'
+import { passwordRoutes } from './features/password'
 import { presenceRoutes, visiblePresence } from './features/presence'
 import type { Presence } from './features/presence'
 
@@ -116,13 +117,14 @@ function requireUser(headers: Record<string, string | undefined>, set: { status?
   return user
 }
 
-const app = new Elysia()
+export const app = new Elysia()
   .use(cors({
     origin: webOrigin,
     credentials: true,
     allowedHeaders: ['Content-Type', 'Authorization'],
     methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
   }))
+  .use(passwordRoutes(db, requireUser))
   .use(presenceRoutes(db, requireUser))
   .use(callRoutes(db, requireUser))
   .get('/health', () => ({
@@ -186,7 +188,13 @@ const app = new Elysia()
       return { error: 'Email or password is incorrect. Temporary accounts reset when the API stops.' }
     }
     const token = crypto.randomUUID()
-    db.query('INSERT INTO sessions (token, user_id) VALUES (?, ?)').run(token, user.id)
+    // Do not open a new session if the password changed during verification.
+    const session = db.query('INSERT INTO sessions (token, user_id) SELECT ?, id FROM users WHERE id = ? AND password_hash = ?')
+      .run(token, user.id, user.password_hash)
+    if (!session.changes) {
+      set.status = 401
+      return { error: 'Email or password is incorrect.' }
+    }
     return { token, user: publicUser(user) }
   })
   .get('/api/auth/me', ({ headers, set }) => {
@@ -343,7 +351,9 @@ const app = new Elysia()
     `).run(user.id, Number(params.userId), Number(params.userId), user.id)
     return { status: 'deleted' }
   })
-  .listen(port)
 
-console.log(`EchoBridge API is running at http://localhost:${app.server?.port}`)
-console.log('Temporary database: SQLite in-memory (reset on API restart)')
+if (import.meta.main) {
+  app.listen(port)
+  console.log(`EchoBridge API is running at http://localhost:${app.server?.port}`)
+  console.log('Temporary database: SQLite in-memory (reset on API restart)')
+}

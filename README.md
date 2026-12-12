@@ -53,6 +53,7 @@ The browser keeps the session token in sessionStorage. A token becomes unusable 
 - Registration collects username, country / region, and preferred language.
 - Preferred language is suggested from the selected region and can be changed before registration.
 - Profile editing and language preference updates.
+- Password changes with current password verification and an option to sign out other sessions.
 - Username-based user lookup.
 - Friend requests, accept / decline, list friends, and remove a friend.
 - Call history with a private translation log when a call captures subtitles.
@@ -67,6 +68,7 @@ The browser keeps the session token in sessionStorage. A token becomes unusable 
 - GET /health
 - POST /api/auth/register
 - POST /api/auth/login
+- PATCH /api/auth/password
 - GET /api/auth/me
 - POST /api/auth/logout
 - GET /api/profile

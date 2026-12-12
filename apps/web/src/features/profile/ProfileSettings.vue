@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
-import { Camera, Check, Globe2, Languages, UserRound } from 'lucide-vue-next'
+import { Camera, Check, Globe2, Languages, ShieldCheck, UserRound } from 'lucide-vue-next'
 import CustomSelect from '../../CustomSelect.vue'
 import AvatarCropDialog from './AvatarCropDialog.vue'
+import PasswordSecurity from './PasswordSecurity.vue'
 import { initialsFor } from './profile'
-import type { LanguageOption, Profile, ProfileDraft, ProfileImage } from './profile'
+import type { LanguageOption, PasswordChange, Profile, ProfileDraft, ProfileImage } from './profile'
 
 const props = defineProps<{
   profile: Profile
@@ -14,14 +15,16 @@ const props = defineProps<{
   mediaSaving: boolean
   error: string
   saveMedia: (kind: ProfileImage, data: string) => Promise<void>
+  changePassword: (change: PasswordChange) => Promise<void>
 }>()
 const draft = defineModel<ProfileDraft>('draft', { required: true })
 const emit = defineEmits<{ save: []; reset: [] }>()
-const section = ref<'account' | 'language'>('account')
 const sections = [
   { id: 'account', label: 'My Account', icon: UserRound },
   { id: 'language', label: 'Language & Region', icon: Languages },
+  { id: 'security', label: 'Password & Security', icon: ShieldCheck },
 ] as const
+const section = ref<typeof sections[number]['id']>('account')
 const avatarPicker = ref<HTMLInputElement>()
 const bannerPicker = ref<HTMLInputElement>()
 const cropSource = ref('')
@@ -77,7 +80,7 @@ function selectImage(event: Event, kind: ProfileImage) {
   <section class="settings-view" aria-labelledby="settings-heading">
     <header class="profile-page-heading">
       <h1 id="settings-heading">User Settings</h1>
-      <p class="page-subtitle">Manage your account and language preferences.</p>
+      <p class="page-subtitle">Manage your profile, language, and account security.</p>
     </header>
 
     <div class="user-settings-layout">
@@ -144,7 +147,7 @@ function selectImage(event: Event, kind: ProfileImage) {
           </form>
         </template>
 
-        <form v-else id="profile-fields" class="panel profile-edit-panel language-settings-panel" @submit.prevent="emit('save')">
+        <form v-else-if="section === 'language'" id="profile-fields" class="panel profile-edit-panel language-settings-panel" @submit.prevent="emit('save')">
           <div class="profile-section-heading">
             <div><h2>Language &amp; Region</h2><p>Choose the language used for incoming subtitles.</p></div>
           </div>
@@ -158,7 +161,9 @@ function selectImage(event: Event, kind: ProfileImage) {
           </fieldset>
         </form>
 
-        <p v-if="mediaError" class="profile-save-error" role="alert">{{ mediaError }}</p>
+        <PasswordSecurity v-else :change-password="changePassword" />
+
+        <p v-if="mediaError && section === 'account'" class="profile-save-error" role="alert">{{ mediaError }}</p>
       </div>
     </div>
 
@@ -166,7 +171,7 @@ function selectImage(event: Event, kind: ProfileImage) {
     <input ref="bannerPicker" type="file" accept="image/png,image/jpeg,image/webp" hidden @change="selectImage($event, 'banner')" />
 
     <Transition name="profile-save">
-      <div v-if="dirty" class="profile-save-bar">
+      <div v-if="dirty && section !== 'security'" class="profile-save-bar">
         <div class="profile-save-message" aria-live="polite">
           <strong>You have unsaved changes</strong>
           <small v-if="error" class="profile-save-error" role="alert">{{ error }}</small>

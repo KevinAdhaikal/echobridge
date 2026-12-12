@@ -14,6 +14,12 @@ export type Profile = {
 export type ProfileDraft = Pick<Profile, 'name' | 'username' | 'regionCode' | 'languageCode' | 'bio'>
 export type ProfileImage = 'avatar' | 'banner'
 
+export type PasswordChange = {
+  currentPassword: string
+  newPassword: string
+  signOutOthers: boolean
+}
+
 export type ProfileResponse = {
   displayName: string
   username: string

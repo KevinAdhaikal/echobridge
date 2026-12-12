@@ -4,7 +4,7 @@ import ThemeToggle from '../../components/ThemeToggle.vue'
 
 defineProps<{ page: string; translationLog: boolean; dark: boolean }>()
 const emit = defineEmits<{ navigate: [page: string]; toggleTheme: [] }>()
-const pageNames: Record<string, string> = { home: 'Overview', contacts: 'Friends', calls: 'Call history', profile: 'User Settings' }
+const pageNames: Record<string, string> = { home: 'Overview', contacts: 'Friends', calls: 'Call history', profile: 'Setting' }
 </script>
 
 <template>

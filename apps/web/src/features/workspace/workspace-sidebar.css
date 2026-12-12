@@ -13,6 +13,13 @@
   --workspace-sidebar-width: 238px;
 }
 .app-shell.sidebar-collapsed { --workspace-sidebar-width: var(--workspace-rail-width); }
+@media (min-width: 821px) {
+  .app-shell.sidebar-collapsed {
+    --workspace-content-width: 100%;
+    --workspace-gutter: 24px;
+  }
+  .sidebar-collapsed .page-content { padding-top: 20px; }
+}
 .app-shell .main-area { margin-left: var(--workspace-sidebar-width); transition: none; }
 .sidebar.workspace-sidebar, .sidebar.workspace-sidebar.collapsed {
   padding-inline: var(--sidebar-inset);

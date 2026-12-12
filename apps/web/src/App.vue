@@ -4,7 +4,7 @@ import CustomSelect from './CustomSelect.vue'
 import ThemeToggle from './components/ThemeToggle.vue'
 import ProfileSettings from './features/profile/ProfileSettings.vue'
 import { editableProfile, initialsFor } from './features/profile/profile'
-import type { LanguageOption, Profile, ProfileImage, ProfileResponse } from './features/profile/profile'
+import type { LanguageOption, PasswordChange, Profile, ProfileImage, ProfileResponse } from './features/profile/profile'
 import VoiceCall from './features/calls/VoiceCall.vue'
 import CallEnded from './features/calls/CallEnded.vue'
 import CallHistory from './features/calls/CallHistory.vue'
@@ -173,6 +173,10 @@ async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T
     },
   })
   const payload = await response.json().catch(() => ({}))
+  if (response.status === 401 && token && isAuthenticated.value && token === sessionStorage.getItem('echobridge-token')) {
+    clearSession()
+    authError.value = 'Your session has ended. Sign in again to continue.'
+  }
   if (!response.ok) throw new Error(payload.error ?? `Request failed (${response.status})`)
   return payload as T
 }
@@ -286,6 +290,7 @@ async function submitAuth() {
       body: JSON.stringify(body),
     })
     sessionStorage.setItem('echobridge-token', result.token)
+    authForm.value.password = ''
     beginSession(result.user)
     await refreshWorkspace()
     activePage.value = 'home'
@@ -336,12 +341,23 @@ function confirmSignOut() {
 
 async function signOut() {
   try { await apiRequest('/api/auth/logout', { method: 'POST' }) } catch { /* Temporary API may already be stopped. */ }
+  clearSession()
+}
+
+function clearSession() {
   sessionStorage.removeItem('echobridge-token')
+  closeConfirmation()
+  addFriendOpen.value = false
   activeCall.value = null
+  incomingCall.value = null
   callStartedAt.value = null
   selectedLog.value = null
   endedCall.value = null
   contacts.value = []
+  requests.value = []
+  outgoingRequests.value = []
+  sentRequests.value = []
+  friendSearchResult.value = null
   callHistory.value = []
   isAuthenticated.value = false
   authForm.value.password = ''
@@ -629,6 +645,15 @@ async function confirmFriendRequest() {
     addFriendNotice.value = error instanceof Error ? error.message : 'Could not send friend request.'
   }
 }
+
+async function changePassword(change: PasswordChange) {
+  const session = sessionStorage.getItem('echobridge-token')
+  await apiRequest('/api/auth/password', { method: 'PATCH', body: JSON.stringify(change) })
+  if (session === sessionStorage.getItem('echobridge-token')) {
+    notify('Password changed', change.signOutOthers ? 'You’ve been signed out on other devices.' : 'Use your new password the next time you sign in.')
+  }
+}
+
 function patchProfile(fields: Record<string, string>) {
   return apiRequest<{ user: ProfileResponse }>('/api/profile', { method: 'PATCH', body: JSON.stringify(fields) })
 }
@@ -690,7 +715,7 @@ function cancelProfileChanges() {
       <WorkspaceTopBar :page="activePage" :translation-log="activePage === 'calls' && Boolean(selectedLog)"
         :dark="theme === 'dark'" @navigate="go" @toggle-theme="toggleTheme" />
 
-      <div class="page-content" :class="{ 'settings-page-content': activePage === 'profile' }">
+      <div class="page-content">
         <template v-if="activePage === 'home'">
           <section class="welcome-row">
             <div>
@@ -852,7 +877,7 @@ function cancelProfileChanges() {
         <ProfileSettings v-else-if="activePage === 'profile'" v-model:draft="profileDraft"
           :profile="currentUser" :languages="languages" :dirty="profileDirty"
           :form-saving="profileSaving" :media-saving="profileMediaSaving" :error="profileSaveError"
-          :save-media="saveProfileMedia" @save="saveProfile" @reset="cancelProfileChanges" />
+          :save-media="saveProfileMedia" :change-password="changePassword" @save="saveProfile" @reset="cancelProfileChanges" />
       </div>
     </main>
 
