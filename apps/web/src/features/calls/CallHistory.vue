@@ -11,10 +11,8 @@ const logCount = computed(() => props.calls.filter((call) => call.hasTranscript)
 </script>
 
 <template>
-  <section class="call-history-view" aria-labelledby="call-history-title">
-    <header class="page-heading-row">
-      <div><h1 id="call-history-title">Call history</h1><p class="page-subtitle">See recent voice calls and saved translation logs.</p></div>
-    </header>
+  <section class="call-history-view" aria-labelledby="workspace-page-title">
+    <p class="page-subtitle">See recent voice calls and saved translation logs.</p>
     <div class="panel call-history-panel">
       <div class="section-heading">
         <div><h2>All calls</h2><p>{{ calls.length }} {{ calls.length === 1 ? 'call' : 'calls' }} · {{ logCount }}

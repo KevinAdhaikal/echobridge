@@ -57,7 +57,7 @@ The browser keeps the session token in sessionStorage. A token becomes unusable 
 - Friend requests, accept / decline, list friends, and remove a friend.
 - Call history with a private translation log when a call captures subtitles.
 - Availability choices (Online, Idle, Do Not Disturb, and Offline) shown as colour indicators, and temporary in-call presence.
-- Responsive sidebar that can collapse and expand from the voice logo, or hide and reappear from the top bar.
+- The hamburger button switches the sidebar between full navigation and a compact column of icons with the account avatar.
 - Profile photo upload, crop, and automatic save from My Account.
 - Light and dark themes.
 - Dashboard, contacts, friend requests, call history, profile, and settings screens.

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { AudioLines, LayoutDashboard, Phone, Users } from 'lucide-vue-next'
+import { LayoutDashboard, Phone, Users } from 'lucide-vue-next'
 import AccountPresence from './AccountPresence.vue'
 import type { PresenceSettings } from './presence'
 
@@ -19,15 +19,18 @@ const links = [
 
 <template>
   <aside id="workspace-sidebar" class="sidebar workspace-sidebar" :class="{ collapsed }" aria-label="Sidebar">
-    <button class="brand workspace-brand-toggle" type="button" :aria-expanded="!collapsed"
-      :aria-label="collapsed ? 'Expand sidebar' : 'Collapse sidebar'" :title="collapsed ? 'Expand sidebar' : 'Collapse sidebar'"
-      @click="emit('toggle')">
-      <span class="brand-mark"><AudioLines :size="22" :stroke-width="2.4" aria-hidden="true" /></span>
-      <span class="brand-name">echo<span>bridge</span></span>
-    </button>
-    <nav class="primary-nav" aria-label="Main navigation">
+    <header class="workspace-sidebar-header">
+      <button class="workspace-menu-toggle" type="button" aria-controls="workspace-navigation" :aria-expanded="!collapsed"
+        :aria-label="collapsed ? 'Expand sidebar' : 'Collapse sidebar'" :title="collapsed ? 'Expand sidebar' : 'Collapse sidebar'"
+        @click="emit('toggle')">
+        <span class="workspace-hamburger" aria-hidden="true"></span>
+      </button>
+      <span v-if="!collapsed" class="workspace-name">EchoBridge</span>
+    </header>
+    <nav id="workspace-navigation" class="primary-nav" aria-label="Main navigation">
       <button v-for="link in links" :key="link.page" class="nav-item" :class="{ active: page === link.page }" type="button"
-        :aria-label="link.label" :aria-current="page === link.page ? 'page' : undefined" @click="emit('navigate', link.page)">
+        :aria-label="link.label" :title="collapsed ? link.label : undefined"
+        :aria-current="page === link.page ? 'page' : undefined" @click="emit('navigate', link.page)">
         <component :is="link.icon" :size="18" aria-hidden="true" /><span>{{ link.label }}</span>
       </button>
     </nav>

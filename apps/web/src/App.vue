@@ -156,7 +156,6 @@ const authRegion = ref('id')
 const authLanguage = ref('id')
 const narrowWorkspace = window.matchMedia('(max-width: 820px)')
 const sidebarCollapsed = ref(narrowWorkspace.matches)
-const sidebarHidden = ref(false)
 const greeting = useGreeting()
 const theme = ref<'light' | 'dark'>(sessionStorage.getItem('echobridge-theme') === 'dark' ? 'dark' : 'light')
 const authRegionInfo = computed(() => languages.find((item) => item.code === authRegion.value) ?? languages[0]!)
@@ -683,14 +682,13 @@ function cancelProfileChanges() {
 </script>
 
 <template>
-  <div v-if="authReady && isAuthenticated" :class="['app-shell', { 'sidebar-collapsed': sidebarCollapsed, 'sidebar-hidden': sidebarHidden, 'theme-dark': theme === 'dark' }]">
-    <WorkspaceSidebar v-if="!sidebarHidden" :collapsed="sidebarCollapsed" :page="activePage" :account="sidebarAccount"
+  <div v-if="authReady && isAuthenticated" :class="['app-shell', { 'sidebar-collapsed': sidebarCollapsed, 'theme-dark': theme === 'dark' }]">
+    <WorkspaceSidebar :collapsed="sidebarCollapsed" :page="activePage" :account="sidebarAccount"
       :save-presence="savePresence" @toggle="sidebarCollapsed = !sidebarCollapsed" @navigate="go" @signout="confirmSignOut" />
 
     <main class="main-area">
       <WorkspaceTopBar :page="activePage" :translation-log="activePage === 'calls' && Boolean(selectedLog)"
-        :sidebar-hidden="sidebarHidden" :dark="theme === 'dark'" @toggle-sidebar="sidebarHidden = !sidebarHidden"
-        @navigate="go" @toggle-theme="toggleTheme" />
+        :dark="theme === 'dark'" @navigate="go" @toggle-theme="toggleTheme" />
 
       <div class="page-content" :class="{ 'settings-page-content': activePage === 'profile' }">
         <template v-if="activePage === 'home'">
@@ -780,9 +778,9 @@ function cancelProfileChanges() {
         </template>
 
         <template v-else-if="activePage === 'contacts'">
-          <section class="friends-page">
+          <section class="friends-page" aria-labelledby="workspace-page-title">
             <div class="friends-heading">
-              <div><h1>Friends</h1><p class="page-subtitle">Your people, all in one place.</p></div>
+              <p class="page-subtitle">Your people, all in one place.</p>
               <button class="button button-primary effect-goo add-friend-button" type="button" aria-label="Add friend" title="Add friend" @click="addFriendOpen = true"><span class="goo-liquid" aria-hidden="true"></span><Plus :size="19" aria-hidden="true" /><span class="add-friend-label">Add friend</span></button>
             </div>
             <div class="friends-toolbar">
