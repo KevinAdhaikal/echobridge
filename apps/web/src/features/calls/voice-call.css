@@ -10,7 +10,7 @@
   box-shadow: 0 20px 70px #0003;
 }
 .voice-call::backdrop { background: var(--call-backdrop); }
-.voice-call-header, .voice-call-brand, .voice-call-theme {
+.voice-call-header, .voice-call-brand {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -18,7 +18,7 @@
 .voice-call-header { justify-content: space-between; padding: 9px 18px; border-bottom: 1px solid var(--ui-border); }
 .voice-call-brand { font: 800 16px Manrope, sans-serif; }
 .voice-call-brand .brand-mark { width: 28px; height: 28px; border-radius: 8px; }
-.voice-call-theme { color: var(--ui-secondary); font-size: 12px; }
+.voice-call-meta { color: var(--ui-secondary); font-size: 12px; }
 .voice-call-body {
   display: grid;
   grid-template-columns: minmax(130px, 2fr) minmax(0, 3fr);

@@ -18,7 +18,7 @@ const links = [
 </script>
 
 <template>
-  <aside class="sidebar workspace-sidebar" :class="{ collapsed }">
+  <aside id="workspace-sidebar" class="sidebar workspace-sidebar" :class="{ collapsed }" aria-label="Sidebar">
     <button class="brand workspace-brand-toggle" type="button" :aria-expanded="!collapsed"
       :aria-label="collapsed ? 'Expand sidebar' : 'Collapse sidebar'" :title="collapsed ? 'Expand sidebar' : 'Collapse sidebar'"
       @click="emit('toggle')">

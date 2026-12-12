@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { AudioLines, Captions, Mic, MicOff, PhoneCall, PhoneOff, Volume2, VolumeX } from 'lucide-vue-next'
-import ThemeToggle from '../../components/ThemeToggle.vue'
 import { sampleFor, updateCaption } from './captions'
 import type { Caption, CaptionRows, Speaker } from './captions'
 import { collectCaption, formatCallOffset } from './translation-log'
@@ -11,9 +10,8 @@ const props = defineProps<{
   participant: { name: string; initials: string; language: string; languageCode: string; avatarData?: string }
   language: { name: string; code: string }
   connectedAt: number | null
-  dark: boolean
 }>()
-const emit = defineEmits<{ connect: []; end: [transcript: TranslationLog | null]; toggleTheme: [] }>()
+const emit = defineEmits<{ connect: []; end: [transcript: TranslationLog | null] }>()
 const dialog = ref<HTMLDialogElement>()
 const mute = ref(false)
 const speaker = ref(true)
@@ -107,7 +105,7 @@ onBeforeUnmount(() => {
         <span class="brand-mark"><AudioLines :size="18" aria-hidden="true" /></span>
         <strong>echobridge</strong>
       </div>
-      <div class="voice-call-theme"><span>Voice call · Demo</span><ThemeToggle :dark="dark" @toggle="emit('toggleTheme')" /></div>
+      <span class="voice-call-meta">Voice call · Demo</span>
     </header>
     <div class="voice-call-body">
       <section class="voice-participant">

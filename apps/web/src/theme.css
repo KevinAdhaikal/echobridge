@@ -1,6 +1,10 @@
 :root {
   --ui-danger: #a72f36;
   --call-backdrop: #20213188;
+  --profile-avatar-surface: #f4f4f4;
+  --profile-avatar-border: #bcbcbc;
+  --profile-avatar-overlay: #0009;
+  --profile-avatar-overlay-text: #fff;
 }
 
 .app-shell { --ui-page: #fff; }
@@ -19,6 +23,8 @@
   --ui-accent-soft: #241d42;
   --ui-danger: #ff999e;
   --call-backdrop: #000a;
+  --profile-avatar-surface: #202020;
+  --profile-avatar-border: #777;
 }
 .theme-dark.auth-screen, .theme-dark .auth-form-panel { background: var(--ui-page); }
 .theme-dark .auth-form-panel .text-input,

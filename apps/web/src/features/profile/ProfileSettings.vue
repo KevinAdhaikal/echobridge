@@ -17,10 +17,9 @@ const props = defineProps<{
 }>()
 const draft = defineModel<ProfileDraft>('draft', { required: true })
 const emit = defineEmits<{ save: []; reset: [] }>()
-const section = ref<'account' | 'picture' | 'language'>('account')
+const section = ref<'account' | 'language'>('account')
 const sections = [
   { id: 'account', label: 'My Account', icon: UserRound },
-  { id: 'picture', label: 'Profile Picture Settings', icon: Camera },
   { id: 'language', label: 'Language & Region', icon: Languages },
 ] as const
 const avatarPicker = ref<HTMLInputElement>()
@@ -99,20 +98,27 @@ function selectImage(event: Event, kind: ProfileImage) {
               </button>
             </div>
             <div class="settings-profile-preview">
-              <button class="avatar settings-photo-button" type="button" aria-label="Open profile picture settings"
-                @click="section = 'picture'">
+              <button class="avatar settings-photo-button" type="button" aria-label="Change profile photo" title="Change profile photo"
+                :disabled="busy" @click="avatarPicker?.click()">
                 <img v-if="profile.avatarData" :src="profile.avatarData" alt="" />
                 <span v-else>{{ initialsFor(draft.name) }}</span>
+                <span class="settings-photo-edit"><Camera :size="16" aria-hidden="true" /></span>
               </button>
               <div class="profile-identity">
                 <h2>{{ draft.name || 'Your name' }}</h2>
                 <p>@{{ draft.username }}</p>
                 <p v-if="draft.bio" class="profile-preview-bio">{{ draft.bio }}</p>
-                <div class="profile-preview-meta">
-                  <span v-if="region"><Globe2 :size="14" aria-hidden="true" /> {{ region.flag }} {{ region.region }}</span>
-                  <span v-if="language"><Languages :size="14" aria-hidden="true" /> {{ language.name }}</span>
-                </div>
               </div>
+            </div>
+            <div class="settings-picture-actions">
+              <button class="button button-quiet" type="button" :disabled="busy" @click="avatarPicker?.click()">
+                <Camera :size="16" aria-hidden="true" /> Change photo
+              </button>
+              <button v-if="profile.avatarData" class="button button-quiet" type="button" :disabled="busy" @click="updateImage('avatar', '')">Remove photo</button>
+            </div>
+            <div class="profile-preview-meta">
+              <span v-if="region"><Globe2 :size="16" aria-hidden="true" /> {{ region.flag }} {{ region.region }}</span>
+              <span v-if="language"><Languages :size="16" aria-hidden="true" /> {{ language.name }}</span>
             </div>
             <button v-if="profile.bannerData" class="profile-remove-image" type="button" :disabled="busy" @click="updateImage('banner', '')">
               Remove background
@@ -137,26 +143,6 @@ function selectImage(event: Event, kind: ProfileImage) {
             </fieldset>
           </form>
         </template>
-
-        <section v-else-if="section === 'picture'" class="panel profile-edit-panel settings-picture-panel">
-          <div class="profile-section-heading">
-            <div><h2>Profile Picture Settings</h2><p>Choose and crop the photo your friends see.</p></div>
-          </div>
-          <div class="settings-picture">
-            <div class="avatar settings-photo-preview">
-              <img v-if="profile.avatarData" :src="profile.avatarData" alt="Current profile photo" />
-              <span v-else>{{ initialsFor(profile.name) }}</span>
-            </div>
-            <div class="settings-picture-actions">
-              <button class="button button-primary effect-goo" type="button" :disabled="busy" @click="avatarPicker?.click()">
-                <span class="goo-liquid" aria-hidden="true"></span>
-                <Camera :size="16" aria-hidden="true" /> Change photo
-              </button>
-              <button v-if="profile.avatarData" class="button button-quiet" type="button" :disabled="busy" @click="updateImage('avatar', '')">Remove photo</button>
-              <p class="field-hint">PNG, JPEG, or WebP up to 2 MB.</p>
-            </div>
-          </div>
-        </section>
 
         <form v-else id="profile-fields" class="panel profile-edit-panel language-settings-panel" @submit.prevent="emit('save')">
           <div class="profile-section-heading">
@@ -187,8 +173,8 @@ function selectImage(event: Event, kind: ProfileImage) {
         </div>
         <div class="profile-save-actions">
           <button class="button button-quiet" type="button" :disabled="formSaving" @click="emit('reset')">Reset</button>
-          <button class="button profile-save-button effect-fill" :type="section === 'picture' ? 'button' : 'submit'"
-            form="profile-fields" :disabled="busy" @click="section === 'picture' && emit('save')">
+          <button class="button profile-save-button effect-fill" type="submit"
+            form="profile-fields" :disabled="busy">
             <Check :size="16" aria-hidden="true" /> {{ formSaving ? 'Saving…' : 'Save Changes' }}
           </button>
         </div>

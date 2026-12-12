@@ -13,6 +13,8 @@ import CallTranslationLog from './features/calls/CallTranslationLog.vue'
 import { callTypeLabel, formatCallOffset } from './features/calls/translation-log'
 import type { CallRecord, TranslationLog } from './features/calls/translation-log'
 import WorkspaceSidebar from './features/workspace/WorkspaceSidebar.vue'
+import WorkspaceTopBar from './features/workspace/WorkspaceTopBar.vue'
+import { useGreeting } from './features/workspace/greeting'
 import { contactPresence, isAvailable, presenceLabel } from './features/workspace/presence'
 import type { ContactPresence, PresenceSettings } from './features/workspace/presence'
 import {
@@ -154,6 +156,8 @@ const authRegion = ref('id')
 const authLanguage = ref('id')
 const narrowWorkspace = window.matchMedia('(max-width: 820px)')
 const sidebarCollapsed = ref(narrowWorkspace.matches)
+const sidebarHidden = ref(false)
+const greeting = useGreeting()
 const theme = ref<'light' | 'dark'>(sessionStorage.getItem('echobridge-theme') === 'dark' ? 'dark' : 'light')
 const authRegionInfo = computed(() => languages.find((item) => item.code === authRegion.value) ?? languages[0]!)
 const regionSelectOptions = computed(() => languages.map((item) => ({ value: item.code, label: `${item.flag}  ${item.region}` })))
@@ -679,25 +683,20 @@ function cancelProfileChanges() {
 </script>
 
 <template>
-  <div v-if="authReady && isAuthenticated" :class="['app-shell', { 'sidebar-collapsed': sidebarCollapsed, 'theme-dark': theme === 'dark' }]">
-    <WorkspaceSidebar :collapsed="sidebarCollapsed" :page="activePage" :account="sidebarAccount"
+  <div v-if="authReady && isAuthenticated" :class="['app-shell', { 'sidebar-collapsed': sidebarCollapsed, 'sidebar-hidden': sidebarHidden, 'theme-dark': theme === 'dark' }]">
+    <WorkspaceSidebar v-if="!sidebarHidden" :collapsed="sidebarCollapsed" :page="activePage" :account="sidebarAccount"
       :save-presence="savePresence" @toggle="sidebarCollapsed = !sidebarCollapsed" @navigate="go" @signout="confirmSignOut" />
 
     <main class="main-area">
-      <header class="topbar">
-        <div class="workspace-breadcrumb">{{ activePage === 'home' ? 'Overview'
-          : activePage === 'contacts' ? 'Friends' : activePage === 'profile' ? 'User Settings'
-          : selectedLog ? 'Call history / Translation log' : 'Call history' }}</div>
-        <div class="topbar-actions">
-          <ThemeToggle :dark="theme === 'dark'" @toggle="toggleTheme" />
-        </div>
-      </header>
+      <WorkspaceTopBar :page="activePage" :translation-log="activePage === 'calls' && Boolean(selectedLog)"
+        :sidebar-hidden="sidebarHidden" :dark="theme === 'dark'" @toggle-sidebar="sidebarHidden = !sidebarHidden"
+        @navigate="go" @toggle-theme="toggleTheme" />
 
-      <div class="page-content">
+      <div class="page-content" :class="{ 'settings-page-content': activePage === 'profile' }">
         <template v-if="activePage === 'home'">
           <section class="welcome-row">
             <div>
-              <h1>Good to see you, {{ currentUser.name.split(' ')[0] }}<span class="wave">✳</span></h1>
+              <h1>{{ greeting }}, {{ currentUser.name.split(' ')[0] }}</h1>
               <p class="page-subtitle">A little less distance. A lot more understanding.</p>
             </div>
           </section>
@@ -778,14 +777,13 @@ function cancelProfileChanges() {
               </div>
             </div>
           </section>
-          <div class="footer-note"><ShieldCheck :size="14" /> Your saved translation logs are private to your account.</div>
         </template>
 
         <template v-else-if="activePage === 'contacts'">
           <section class="friends-page">
             <div class="friends-heading">
               <div><h1>Friends</h1><p class="page-subtitle">Your people, all in one place.</p></div>
-              <button class="button button-primary effect-goo" type="button" @click="addFriendOpen = true"><span class="goo-liquid" aria-hidden="true"></span><Plus :size="17" /> Add friend</button>
+              <button class="button button-primary effect-goo add-friend-button" type="button" aria-label="Add friend" title="Add friend" @click="addFriendOpen = true"><span class="goo-liquid" aria-hidden="true"></span><Plus :size="19" aria-hidden="true" /><span class="add-friend-label">Add friend</span></button>
             </div>
             <div class="friends-toolbar">
               <div class="friends-tabs" role="tablist" aria-label="Friends sections">
@@ -797,17 +795,15 @@ function cancelProfileChanges() {
             </div>
 
             <section v-if="friendViewFilter !== 'requests'" class="friends-list panel" aria-label="Friends list">
-              <div class="friends-list-heading"><span>{{ friendViewFilter === 'online' ? 'ONLINE' : 'ALL FRIENDS' }}</span><span>{{ visibleFriends.length }}</span></div>
+              <div class="friends-list-heading"><span>{{ friendViewFilter === 'online' ? 'Online' : 'All friends' }}</span><span>{{ visibleFriends.length }}</span></div>
               <div v-for="person in visibleFriends" :key="person.id" class="friend-list-row">
                 <span :class="['avatar friend-list-avatar', `avatar-${person.color}`]">
                   <img v-if="person.avatarData" :src="person.avatarData" alt="" />
                   <span v-else>{{ person.initials }}</span>
-                  <i :class="['presence', `presence-${person.status}`]"></i>
+                  <i :class="['presence', `presence-${person.status}`]" role="img" :aria-label="presenceLabel(person.status)" :title="presenceLabel(person.status)"></i>
                 </span>
                 <div class="friend-list-person"><strong>{{ person.name }}</strong><small>{{ person.username }} <span>·</span> {{ person.flag }} {{ person.country }}</small>
-                  <small v-if="person.statusMessage" class="friend-custom-status" :title="person.statusMessage">{{ person.statusMessage }}</small>
                 </div>
-                <span :class="['friend-presence', `friend-presence-${person.status}`]"><i></i>{{ presenceLabel(person.status) }}</span>
                 <button class="friend-call-action" type="button" :disabled="!isAvailable(person.status)" :aria-label="`Call ${person.name}`" title="Start voice call" @click="startCall(person)"><Phone :size="17" /></button>
                 <button class="friend-more-action" type="button" :aria-label="`Remove ${person.name}`" title="Remove friend" @click="removeFriend(person)"><MoreHorizontal :size="18" /></button>
               </div>
@@ -918,8 +914,7 @@ function cancelProfileChanges() {
     </div>
 
     <VoiceCall v-if="activeCall" :key="clientCallId" :participant="activeCall" :language="preferredLanguage"
-      :connected-at="callStartedAt" :dark="theme === 'dark'" @connect="connectCall"
-      @end="endCall" @toggle-theme="toggleTheme" />
+      :connected-at="callStartedAt" @connect="connectCall" @end="endCall" />
     <CallEnded v-if="endedCall" :contact="endedCall.participant.name" :duration="formatCallOffset(endedCall.durationSeconds)"
       :language="endedCall.transcript ? languageName(endedCall.transcript.targetLanguage) : ''"
       :saving="endedCall.saving" :error="endedCall.error" :has-transcript="Boolean(endedCall.record?.hasTranscript)"
