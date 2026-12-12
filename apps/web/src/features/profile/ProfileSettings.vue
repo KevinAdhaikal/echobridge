@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
-import { Camera, Check, Globe2, Languages, ShieldCheck, UserRound } from 'lucide-vue-next'
+import { Camera, Check, Globe2, KeyRound, Languages, UserRound } from 'lucide-vue-next'
 import CustomSelect from '../../CustomSelect.vue'
 import AvatarCropDialog from './AvatarCropDialog.vue'
-import PasswordSecurity from './PasswordSecurity.vue'
+import ChangePasswordDialog from './ChangePasswordDialog.vue'
+import ProfileBanner from './ProfileBanner.vue'
 import { initialsFor } from './profile'
 import type { LanguageOption, PasswordChange, Profile, ProfileDraft, ProfileImage } from './profile'
 
@@ -22,9 +23,9 @@ const emit = defineEmits<{ save: []; reset: [] }>()
 const sections = [
   { id: 'account', label: 'My Account', icon: UserRound },
   { id: 'language', label: 'Language & Region', icon: Languages },
-  { id: 'security', label: 'Password & Security', icon: ShieldCheck },
 ] as const
 const section = ref<typeof sections[number]['id']>('account')
+const passwordOpen = ref(false)
 const avatarPicker = ref<HTMLInputElement>()
 const bannerPicker = ref<HTMLInputElement>()
 const cropSource = ref('')
@@ -34,7 +35,6 @@ const region = computed(() => props.languages.find((item) => item.code === draft
 const language = computed(() => props.languages.find((item) => item.code === draft.value.languageCode))
 const regions = computed(() => props.languages.map((item) => ({ value: item.code, label: `${item.flag}  ${item.region}` })))
 const languages = computed(() => props.languages.map((item) => ({ value: item.code, label: item.name })))
-const coverStyle = computed(() => props.profile.bannerData ? { backgroundImage: `url("${props.profile.bannerData}")` } : undefined)
 
 function closeCrop() {
   if (cropSource.value) URL.revokeObjectURL(cropSource.value)
@@ -80,7 +80,7 @@ function selectImage(event: Event, kind: ProfileImage) {
   <section class="settings-view" aria-labelledby="settings-heading">
     <header class="profile-page-heading">
       <h1 id="settings-heading">User Settings</h1>
-      <p class="page-subtitle">Manage your profile, language, and account security.</p>
+      <p class="page-subtitle">Manage your profile, password, and language preferences.</p>
     </header>
 
     <div class="user-settings-layout">
@@ -95,11 +95,8 @@ function selectImage(event: Event, kind: ProfileImage) {
       <div class="user-settings-content">
         <template v-if="section === 'account'">
           <section class="panel profile-preview-card" aria-label="Profile preview">
-            <div class="profile-cover profile-settings-cover" :style="coverStyle">
-              <button class="button button-quiet cover-image-button" type="button" :disabled="busy" @click="bannerPicker?.click()">
-                <Camera :size="15" aria-hidden="true" /> Change background
-              </button>
-            </div>
+            <ProfileBanner :source="profile.bannerData" :busy="busy"
+              @change="bannerPicker?.click()" @remove="updateImage('banner', '')" />
             <div class="settings-profile-preview">
               <button class="avatar settings-photo-button" type="button" aria-label="Change profile photo" title="Change profile photo"
                 :disabled="busy" @click="avatarPicker?.click()">
@@ -123,9 +120,6 @@ function selectImage(event: Event, kind: ProfileImage) {
               <span v-if="region"><Globe2 :size="16" aria-hidden="true" /> {{ region.flag }} {{ region.region }}</span>
               <span v-if="language"><Languages :size="16" aria-hidden="true" /> {{ language.name }}</span>
             </div>
-            <button v-if="profile.bannerData" class="profile-remove-image" type="button" :disabled="busy" @click="updateImage('banner', '')">
-              Remove background
-            </button>
           </section>
 
           <form id="profile-fields" class="panel profile-edit-panel" @submit.prevent="emit('save')">
@@ -145,9 +139,16 @@ function selectImage(event: Event, kind: ProfileImage) {
               </label>
             </fieldset>
           </form>
+
+          <section class="panel profile-edit-panel password-row" aria-labelledby="password-heading">
+            <h2 id="password-heading">Password</h2>
+            <button type="button" class="button button-quiet" aria-haspopup="dialog" @click="passwordOpen = true">
+              <KeyRound :size="16" aria-hidden="true" /> Change password
+            </button>
+          </section>
         </template>
 
-        <form v-else-if="section === 'language'" id="profile-fields" class="panel profile-edit-panel language-settings-panel" @submit.prevent="emit('save')">
+        <form v-else id="profile-fields" class="panel profile-edit-panel language-settings-panel" @submit.prevent="emit('save')">
           <div class="profile-section-heading">
             <div><h2>Language &amp; Region</h2><p>Choose the language used for incoming subtitles.</p></div>
           </div>
@@ -161,8 +162,6 @@ function selectImage(event: Event, kind: ProfileImage) {
           </fieldset>
         </form>
 
-        <PasswordSecurity v-else :change-password="changePassword" />
-
         <p v-if="mediaError && section === 'account'" class="profile-save-error" role="alert">{{ mediaError }}</p>
       </div>
     </div>
@@ -171,7 +170,7 @@ function selectImage(event: Event, kind: ProfileImage) {
     <input ref="bannerPicker" type="file" accept="image/png,image/jpeg,image/webp" hidden @change="selectImage($event, 'banner')" />
 
     <Transition name="profile-save">
-      <div v-if="dirty && section !== 'security'" class="profile-save-bar">
+      <div v-if="dirty" class="profile-save-bar">
         <div class="profile-save-message" aria-live="polite">
           <strong>You have unsaved changes</strong>
           <small v-if="error" class="profile-save-error" role="alert">{{ error }}</small>
@@ -186,6 +185,7 @@ function selectImage(event: Event, kind: ProfileImage) {
       </div>
     </Transition>
 
+    <ChangePasswordDialog v-if="passwordOpen" :change-password="changePassword" @close="passwordOpen = false" />
     <AvatarCropDialog v-if="cropSource" :source="cropSource" :save="(data) => saveMedia('avatar', data)" @close="closeCrop" />
   </section>
 </template>

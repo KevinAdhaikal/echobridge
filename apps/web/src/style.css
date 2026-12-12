@@ -1133,15 +1133,6 @@ h1 { font: 800 29px/1.2 Manrope, sans-serif; color: #24283b; letter-spacing: -1.
   border-top: 1px solid var(--ui-border);
 }
 .profile-image-actions .button { min-height: 32px; padding: 0 9px; font-size: 10px; }
-.profile-remove-image {
-  border: 0;
-  padding: 5px 3px;
-  color: #bd6067;
-  background: transparent;
-  font-size: 10px;
-  font-weight: 650;
-}
-.profile-remove-image:hover { color: #e04755; text-decoration: underline; }
 .account-card { padding: 5px !important; }
 .account-profile-row { gap: 2px; }
 .account-profile { min-height: 36px; gap: 8px; padding: 3px !important; }

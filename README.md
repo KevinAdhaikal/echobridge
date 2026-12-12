@@ -53,13 +53,13 @@ The browser keeps the session token in sessionStorage. A token becomes unusable 
 - Registration collects username, country / region, and preferred language.
 - Preferred language is suggested from the selected region and can be changed before registration.
 - Profile editing and language preference updates.
-- Password changes with current password verification and an option to sign out other sessions.
+- Change your password from My Account and optionally sign out other sessions.
 - Username-based user lookup.
 - Friend requests, accept / decline, list friends, and remove a friend.
 - Call history with a private translation log when a call captures subtitles.
 - Availability choices (Online, Idle, Do Not Disturb, and Offline) shown as colour indicators, and temporary in-call presence.
 - The hamburger button switches the sidebar between full navigation and a compact column of icons with the account avatar.
-- Profile photo upload, crop, and automatic save from My Account.
+- Upload and crop a profile photo or change and remove the banner from My Account. Images save automatically.
 - Light and dark themes.
 - Dashboard, contacts, friend requests, call history, profile, and settings screens.
 

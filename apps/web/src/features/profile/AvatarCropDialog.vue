@@ -111,13 +111,13 @@ async function saveCrop() {
 </script>
 
 <template>
-  <dialog ref="dialog" class="crop-dialog" aria-labelledby="crop-title" @cancel.prevent="cancel">
-    <header class="crop-header">
+  <dialog ref="dialog" class="settings-dialog crop-dialog" aria-labelledby="crop-title" @cancel.prevent="cancel">
+    <header class="settings-dialog-header">
       <div>
         <h2 id="crop-title">Edit Image</h2>
         <p>Drag to reposition, or use the arrow keys. Use Zoom to resize.</p>
       </div>
-      <button class="icon-button crop-close" type="button" aria-label="Close image editor" :disabled="saving" @click="cancel">
+      <button class="icon-button" type="button" aria-label="Close image editor" :disabled="saving" @click="cancel">
         <X :size="18" aria-hidden="true" />
       </button>
     </header>
