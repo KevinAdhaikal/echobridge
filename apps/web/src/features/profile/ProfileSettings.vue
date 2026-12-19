@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CountryFlag from "../../components/CountryFlag.vue"
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { Check, Globe2, KeyRound, Languages, UserRound } from 'lucide-vue-next'
 import CustomSelect from '../../CustomSelect.vue'
@@ -31,7 +32,7 @@ const mediaError = ref('')
 const busy = computed(() => props.formSaving || props.mediaSaving)
 const region = computed(() => props.languages.find((item) => item.code === draft.value.regionCode))
 const language = computed(() => props.languages.find((item) => item.code === draft.value.languageCode))
-const regions = computed(() => props.languages.map((item) => ({ value: item.code, label: `${item.flag}  ${item.region}` })))
+const regions = computed(() => props.languages.map((item) => ({ value: item.code, label: item.region, flag: item.flag })))
 const languages = computed(() => props.languages.map((item) => ({ value: item.code, label: item.name })))
 
 function closeCrop() {
@@ -105,7 +106,7 @@ function selectImage(kind: ProfileImage, file: File) {
               </div>
             </div>
             <div class="profile-preview-meta">
-              <span v-if="region"><Globe2 :size="16" aria-hidden="true" /> {{ region.flag }} {{ region.region }}</span>
+              <span v-if="region"><Globe2 :size="16" aria-hidden="true" /> <CountryFlag :flag="region.flag" /> {{ region.region }}</span>
               <span v-if="language"><Languages :size="16" aria-hidden="true" /> {{ language.name }}</span>
             </div>
           </section>

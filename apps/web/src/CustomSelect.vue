@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import CountryFlag from "./components/CountryFlag.vue"
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId } from 'vue'
 import { Check, ChevronDown } from 'lucide-vue-next'
 
-type Option = { value: string; label: string }
+type Option = { value: string; label: string; flag?: string }
 const props = defineProps<{ modelValue: string; options: Option[]; placeholder?: string; labelledBy?: string }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 const open = ref(false)
@@ -52,7 +53,7 @@ function onFocusout(event: FocusEvent) {
     <button ref="trigger" class="custom-select-trigger" type="button" :aria-expanded="open" aria-haspopup="listbox"
       :aria-controls="valueId + '-options'"
       :aria-labelledby="labelledBy ? labelledBy + ' ' + valueId : undefined" @click="open = !open">
-      <span :id="valueId">{{ selected?.label ?? placeholder ?? 'Select an option' }}</span>
+      <span :id="valueId"><CountryFlag v-if="selected?.flag" :flag="selected.flag" /> {{ selected?.label ?? placeholder ?? 'Select an option' }}</span>
       <ChevronDown :size="16" aria-hidden="true" />
     </button>
     <div v-if="open" :id="valueId + '-options'" class="custom-select-menu" role="listbox" :aria-labelledby="labelledBy ?? valueId">
@@ -66,7 +67,7 @@ function onFocusout(event: FocusEvent) {
         :aria-selected="option.value === modelValue"
         @click="choose(option.value)"
       >
-        <span>{{ option.label }}</span>
+        <span><CountryFlag v-if="option.flag" :flag="option.flag" /> {{ option.label }}</span>
         <Check v-if="option.value === modelValue" :size="15" />
       </button>
     </div>

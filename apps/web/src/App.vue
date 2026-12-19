@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CountryFlag from "./components/CountryFlag.vue"
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import CustomSelect from './CustomSelect.vue'
 import ThemeToggle from './components/ThemeToggle.vue'
@@ -159,7 +160,7 @@ const sidebarCollapsed = ref(narrowWorkspace.matches)
 const greeting = useGreeting()
 const theme = ref<'light' | 'dark'>(sessionStorage.getItem('echobridge-theme') === 'dark' ? 'dark' : 'light')
 const authRegionInfo = computed(() => languages.find((item) => item.code === authRegion.value) ?? languages[0]!)
-const regionSelectOptions = computed(() => languages.map((item) => ({ value: item.code, label: `${item.flag}  ${item.region}` })))
+const regionSelectOptions = computed(() => languages.map((item) => ({ value: item.code, label: item.region, flag: item.flag })))
 const languageSelectOptions = computed(() => languages.map((item) => ({ value: item.code, label: item.name })))
 
 async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -768,7 +769,7 @@ function cancelProfileChanges() {
                     <img v-if="call.avatarData" :src="call.avatarData" alt="" />
                     <span v-else>{{ call.initials }}</span>
                   </span>
-                  <div class="person-main"><strong>{{ call.name }}</strong><small>{{ call.flag }} {{ call.country }} · {{ call.date }}</small></div>
+                  <div class="person-main"><strong>{{ call.name }}</strong><small><CountryFlag :flag="call.flag" /> {{ call.country }} · {{ call.date }}</small></div>
                   <div :class="['call-status', `call-${call.status}`]">
                     <PhoneIncoming v-if="call.status === 'incoming'" :size="14" />
                     <PhoneOutgoing v-else-if="call.status === 'outgoing'" :size="14" />
@@ -794,7 +795,7 @@ function cancelProfileChanges() {
                     <span v-else>{{ person.initials }}</span>
                     <i :class="['presence', `presence-${person.status}`]"></i>
                   </span>
-                  <div class="person-main"><strong>{{ person.name }}</strong><small>{{ person.flag }} {{ person.country }}</small></div>
+                  <div class="person-main"><strong>{{ person.name }}</strong><small><CountryFlag :flag="person.flag" /> {{ person.country }}</small></div>
                   <button class="round-call-button" type="button" :disabled="!isAvailable(person.status)" :aria-label="`Call ${person.name}`" @click="startCall(person)"><Phone :size="15" /></button>
                 </div>
               </div>
@@ -825,7 +826,7 @@ function cancelProfileChanges() {
                   <span v-else>{{ person.initials }}</span>
                   <i :class="['presence', `presence-${person.status}`]" role="img" :aria-label="presenceLabel(person.status)" :title="presenceLabel(person.status)"></i>
                 </span>
-                <div class="friend-list-person"><strong>{{ person.name }}</strong><small>{{ person.username }} <span>·</span> {{ person.flag }} {{ person.country }}</small>
+                <div class="friend-list-person"><strong>{{ person.name }}</strong><small>{{ person.username }} <span>·</span> <CountryFlag :flag="person.flag" /> {{ person.country }}</small>
                 </div>
                 <button class="friend-call-action" type="button" :disabled="!isAvailable(person.status)" :aria-label="`Call ${person.name}`" title="Start voice call" @click="startCall(person)"><Phone :size="17" /></button>
                 <button class="friend-more-action" type="button" :aria-label="`Remove ${person.name}`" title="Remove friend" @click="removeFriend(person)"><MoreHorizontal :size="18" /></button>
@@ -847,7 +848,7 @@ function cancelProfileChanges() {
                   <img v-if="person.avatarData" :src="person.avatarData" alt="" />
                   <span v-else>{{ person.initials }}</span>
                 </span>
-                <div class="person-main"><strong>{{ person.name }}</strong><small>{{ person.username }} · {{ person.flag }} {{ person.country }} · {{ person.language }}</small></div>
+                <div class="person-main"><strong>{{ person.name }}</strong><small>{{ person.username }} · <CountryFlag :flag="person.flag" /> {{ person.country }} · {{ person.language }}</small></div>
                 <div class="request-actions">
                   <template v-if="friendRequestView === 'incoming'">
                     <button class="button button-primary button-sm" type="button" @click="acceptRequest(person)"><Check :size="15" /> Accept</button>
@@ -917,7 +918,7 @@ function cancelProfileChanges() {
             <img v-if="friendSearchResult.avatarData" :src="friendSearchResult.avatarData" alt="" />
             <span v-else>{{ friendSearchResult.initials }}</span>
           </span>
-          <div class="person-main"><strong>{{ friendSearchResult.name }}</strong><small>{{ friendSearchResult.username }} · {{ friendSearchResult.flag }} {{ friendSearchResult.country }}</small></div>
+          <div class="person-main"><strong>{{ friendSearchResult.name }}</strong><small>{{ friendSearchResult.username }} · <CountryFlag :flag="friendSearchResult.flag" /> {{ friendSearchResult.country }}</small></div>
           <button class="button button-primary button-sm" type="button" @click="confirmFriendRequest">Send request</button>
         </div>
       </section>
@@ -927,7 +928,7 @@ function cancelProfileChanges() {
       <section class="dialog incoming-dialog" role="dialog" aria-modal="true" aria-labelledby="incoming-title">
         <div class="incoming-pulse"><PhoneIncoming :size="22" /></div>
         <h2 id="incoming-title">{{ incomingCall.name }}</h2>
-        <p class="dialog-copy">{{ incomingCall.flag }} {{ incomingCall.country }} · {{ incomingCall.language }}</p>
+        <p class="dialog-copy"><CountryFlag :flag="incomingCall.flag" /> {{ incomingCall.country }} · {{ incomingCall.language }}</p>
         <div class="incoming-actions">
           <button class="incoming-decline" type="button" @click="declineIncomingCall"><PhoneOff :size="19" /> Decline</button>
           <button class="incoming-accept" type="button" @click="acceptIncomingCall"><Phone :size="19" /> Accept</button>

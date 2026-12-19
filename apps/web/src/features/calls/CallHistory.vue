@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CountryFlag from "../../components/CountryFlag.vue"
 import { computed } from 'vue'
 import { Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Trash2 } from 'lucide-vue-next'
 import CallLogButton from './CallLogButton.vue'
@@ -25,7 +26,7 @@ const logCount = computed(() => props.calls.filter((call) => call.hasTranscript)
           <span v-else>{{ record.initials }}</span>
         </span>
         <div class="person-main">
-          <strong>{{ record.name }}</strong><small>{{ record.flag }} {{ record.country }} · {{ record.date }} · {{ record.duration }}</small>
+          <strong>{{ record.name }}</strong><small><CountryFlag :flag="record.flag" /> {{ record.country }} · {{ record.date }} · {{ record.duration }}</small>
         </div>
         <div :class="['call-status', `call-${record.status}`]">
           <PhoneIncoming v-if="record.status === 'incoming'" :size="14" aria-hidden="true" />
