@@ -5,6 +5,7 @@ import { chmod, rename, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Elysia } from 'elysia'
 import { RoomServiceClient } from 'livekit-server-sdk'
+import { validateGeminiKey } from './gemini'
 
 export const setupSchema = `
   CREATE TABLE IF NOT EXISTS installation (
@@ -13,6 +14,10 @@ export const setupSchema = `
     url TEXT NOT NULL,
     api_key TEXT NOT NULL,
     secret TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS gemini_settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    api_key TEXT NOT NULL
   );
 `
 
@@ -96,7 +101,9 @@ export function liveKitSetup(db: Database, dataDirectory?: string) {
     ? { mode: 'remote' as const, url, api_key: apiKey, secret }
     : null)
   let connection: LiveKitConnection | null = settings && { ...settings, rooms: roomService(settings) }
-  let setupCode = connection ? null : randomBytes(24).toString('base64url')
+  let geminiKey = Bun.env.GEMINI_API_KEY?.trim() ||
+    db.query<{ api_key: string }, []>('SELECT api_key FROM gemini_settings WHERE id = 1').get()?.api_key
+  let setupCode = connection && geminiKey ? null : randomBytes(24).toString('base64url')
   let configuring = false
   let localProcess: ReturnType<typeof launchLocal> | undefined
 
@@ -149,6 +156,21 @@ export function liveKitSetup(db: Database, dataDirectory?: string) {
     await startLocal(connection, binary)
   }
 
+  function validSetupCode(input: unknown) {
+    const code = typeof input === 'string' ? input.trim() : ''
+    return setupCode && Buffer.byteLength(code) === setupCode.length &&
+      timingSafeEqual(Buffer.from(code), Buffer.from(setupCode))
+  }
+
+  function saveGeminiKey(key: string) {
+    db.query('INSERT INTO gemini_settings (id, api_key) VALUES (1, ?)').run(key)
+  }
+
+  function finishGeminiSetup(key: string) {
+    geminiKey = key
+    setupCode = null
+  }
+
   const routes = new Elysia({ prefix: '/api/setup' })
     .get('', ({ set }) => {
       set.headers['Cache-Control'] = 'no-store'
@@ -158,6 +180,7 @@ export function liveKitSetup(db: Database, dataDirectory?: string) {
         database: 'sqlite',
         localAvailable: Boolean(binary || (!connection && installedPath && asset)),
         localDownload: Boolean(!connection && !binary && installedPath && asset),
+        geminiAvailable: Boolean(geminiKey),
       }
     })
     .post('', async ({ body, set }) => {
@@ -167,9 +190,7 @@ export function liveKitSetup(db: Database, dataDirectory?: string) {
         return { error: connection ? 'EchoBridge is already configured.' : 'Setup is already running.' }
       }
       const input = body as Record<string, unknown> | null
-      const code = typeof input?.code === 'string' ? input.code.trim() : ''
-      if (!setupCode || Buffer.byteLength(code) !== setupCode.length ||
-          !timingSafeEqual(Buffer.from(code), Buffer.from(setupCode))) {
+      if (!validSetupCode(input?.code)) {
         set.status = 403
         return { error: 'Enter the setup code shown in the EchoBridge terminal.' }
       }
@@ -181,9 +202,22 @@ export function liveKitSetup(db: Database, dataDirectory?: string) {
         set.status = 400
         return { error: 'Enter a LiveKit WebSocket URL, API key, and API secret. Use wss:// for a remote server.' }
       }
+      const newGeminiKey = typeof input?.geminiApiKey === 'string' ? input.geminiApiKey.trim() : ''
+      if (newGeminiKey.length > 512) {
+        set.status = 400
+        return { error: 'Enter a valid Gemini API key.' }
+      }
 
       configuring = true
       try {
+        if (newGeminiKey && !geminiKey) {
+          try {
+            await validateGeminiKey(newGeminiKey)
+          } catch (error) {
+            set.status = 400
+            return { error: (error as Error).message }
+          }
+        }
         if (config.mode === 'local') {
           let binary = existingBinary(installedPath)
           if (!binary && installedPath && asset) binary = await downloadLocal(installedPath)
@@ -195,10 +229,14 @@ export function liveKitSetup(db: Database, dataDirectory?: string) {
         } else {
           await roomService(config, 5).listRooms()
         }
-        db.query('INSERT INTO installation (id, mode, url, api_key, secret) VALUES (1, ?, ?, ?, ?)')
-          .run(config.mode, config.url, config.api_key, config.secret)
+        db.transaction(() => {
+          db.query('INSERT INTO installation (id, mode, url, api_key, secret) VALUES (1, ?, ?, ?, ?)')
+            .run(config.mode, config.url, config.api_key, config.secret)
+          if (newGeminiKey && !geminiKey) saveGeminiKey(newGeminiKey)
+        })()
         connection = { ...config, rooms: roomService(config) }
-        setupCode = null
+        if (newGeminiKey && !geminiKey) finishGeminiSetup(newGeminiKey)
+        else if (geminiKey) setupCode = null
         return { configured: true }
       } catch (error) {
         if (config.mode === 'local') await stop()
@@ -212,6 +250,35 @@ export function liveKitSetup(db: Database, dataDirectory?: string) {
         configuring = false
       }
     })
+    .post('/gemini', async ({ body, set }) => {
+      set.headers['Cache-Control'] = 'no-store'
+      if (!connection || geminiKey || configuring) {
+        set.status = 409
+        return { error: 'Gemini setup is not available.' }
+      }
+      const input = body as { code?: unknown; geminiApiKey?: unknown } | null
+      if (!validSetupCode(input?.code)) {
+        set.status = 403
+        return { error: 'Enter the setup code shown in the EchoBridge terminal.' }
+      }
+      const key = typeof input?.geminiApiKey === 'string' ? input.geminiApiKey.trim() : ''
+      if (!key || key.length > 512) {
+        set.status = 400
+        return { error: 'Enter a valid Gemini API key.' }
+      }
+      configuring = true
+      try {
+        await validateGeminiKey(key)
+        saveGeminiKey(key)
+        finishGeminiSetup(key)
+        return { configured: true }
+      } catch (error) {
+        set.status = 400
+        return { error: (error as Error).message }
+      } finally {
+        configuring = false
+      }
+    })
 
-  return { routes, start, stop, connection: () => connection, code: () => setupCode }
+  return { routes, start, stop, connection: () => connection, code: () => setupCode, geminiKey: () => geminiKey }
 }

@@ -4,6 +4,7 @@ export type SetupStatus = {
   database: 'sqlite'
   localAvailable: boolean
   localDownload: boolean
+  geminiAvailable: boolean
 }
 
 export type SetupInput = {
@@ -12,6 +13,7 @@ export type SetupInput = {
   url?: string
   apiKey?: string
   apiSecret?: string
+  geminiApiKey?: string
 }
 </script>
 
@@ -35,6 +37,8 @@ const code = ref('')
 const url = ref('')
 const apiKey = ref('')
 const apiSecret = ref('')
+const geminiApiKey = ref('')
+const geminiOnly = computed(() => props.status?.required === false)
 const saving = ref(false)
 const error = ref('')
 watch(canRunLocally, (local) => { mode.value = local ? 'local' : 'remote' }, { immediate: true })
@@ -44,8 +48,8 @@ async function submit() {
   saving.value = true
   error.value = ''
   try {
-    const input = { code: code.value.trim(), mode: mode.value }
-    await props.complete(mode.value === 'local' ? input : {
+    const input = { code: code.value.trim(), mode: mode.value, geminiApiKey: geminiApiKey.value.trim() }
+    await props.complete(geminiOnly.value || mode.value === 'local' ? input : {
       ...input, url: url.value.trim(), apiKey: apiKey.value.trim(), apiSecret: apiSecret.value.trim(),
     })
   } catch (cause) {
@@ -65,27 +69,27 @@ async function submit() {
       </div>
       <div class="auth-brand-copy">
         <h1>Set up EchoBridge</h1>
-        <p>Connect LiveKit to get one-to-one voice calls running.</p>
+        <p>Set up voice calls with LiveKit and live captions with Gemini.</p>
       </div>
     </section>
 
     <section class="auth-form-panel" aria-labelledby="setup-heading">
       <div class="auth-theme-row"><ThemeToggle :dark="theme === 'dark'" @toggle="emit('toggle-theme')" /></div>
       <div class="auth-form-wrap">
-        <h2 id="setup-heading">Installation setup</h2>
+        <h2 id="setup-heading">{{ geminiOnly ? 'Set up Gemini' : 'Installation setup' }}</h2>
         <template v-if="statusError">
           <p class="setup-error" role="alert">{{ statusError }}</p>
           <button class="button button-primary" type="button" @click="emit('retry')">Try again</button>
         </template>
         <p v-else-if="!status" class="setup-helper" role="status">Checking the EchoBridge server…</p>
         <form v-else class="auth-form setup-form" :aria-busy="saving" @submit.prevent="submit">
-          <div class="setup-database">
+          <div v-if="!geminiOnly" class="setup-database">
             <Database :size="18" aria-hidden="true" />
             <strong>SQLite database</strong>
             <span><CheckCircle2 :size="15" aria-hidden="true" /> Ready</span>
           </div>
 
-          <fieldset class="setup-modes" :disabled="saving">
+          <fieldset v-if="!geminiOnly" class="setup-modes" :disabled="saving">
             <legend>LiveKit server</legend>
             <label v-if="canRunLocally" class="setup-option" :class="{ 'setup-option-selected': mode === 'local' }">
               <input v-model="mode" name="livekit-mode" type="radio" value="local" />
@@ -102,7 +106,7 @@ async function submit() {
             </label>
           </fieldset>
 
-          <template v-if="mode === 'remote'">
+          <template v-if="!geminiOnly && mode === 'remote'">
             <label class="field-label">LiveKit WebSocket URL
               <input v-model="url" class="text-input" type="url" placeholder="wss://rtc.example.com" maxlength="2048" :disabled="saving" required />
             </label>
@@ -116,13 +120,24 @@ async function submit() {
             </div>
           </template>
 
+          <template v-if="!status.geminiAvailable">
+            <label class="field-label">Gemini API key{{ geminiOnly ? '' : ' (optional)' }}
+              <input v-model="geminiApiKey" class="text-input" type="password" autocomplete="new-password"
+                maxlength="512" aria-describedby="gemini-key-help" :disabled="saving" :required="geminiOnly" />
+            </label>
+            <p id="gemini-key-help" class="setup-helper">
+              Enables transcription and translation in Gemini 4 Live.
+              <a href="https://aistudio.google.com/api-keys" target="_blank" rel="noopener">Get a key in Google AI Studio</a>
+            </p>
+          </template>
+
           <label class="field-label">Setup code
             <input v-model="code" class="text-input" type="password" autocomplete="off" aria-describedby="setup-code-help" :disabled="saving" required />
           </label>
           <p id="setup-code-help" class="setup-helper">Copy the code printed in the terminal where EchoBridge is running.</p>
           <p v-if="error" class="setup-error" role="alert">{{ error }}</p>
           <button class="button button-primary button-full auth-submit effect-fill" type="submit" :disabled="saving">
-            {{ saving ? 'Setting up LiveKit…' : 'Connect and finish setup' }}
+            {{ saving ? 'Checking connections…' : geminiOnly ? 'Save Gemini key' : 'Connect and finish setup' }}
             <ArrowRight :size="17" aria-hidden="true" />
           </button>
         </form>

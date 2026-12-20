@@ -11,6 +11,7 @@ import type { Presence } from './features/presence'
 import { voiceCalls, voiceCallSchema } from './features/voice-calls'
 import { workspaceEvents } from './features/realtime'
 import { liveKitSetup, setupSchema } from './features/livekit-setup'
+import { liveCaptionRoutes } from './features/live-captions'
 
 type UserRow = {
   id: number
@@ -161,6 +162,7 @@ export const app = new Elysia()
   .use(callRoutes(db, requireUser, events))
   .use(setup.routes)
   .use(voice.routes)
+  .use(liveCaptionRoutes(db, setup.geminiKey))
   .use(events.routes(requireUser, voice.renewCall))
   .get('/health', () => ({
     status: 'ok',
@@ -399,10 +401,12 @@ if (import.meta.main) {
   const webDist = new URL('../../web/dist/', import.meta.url)
   const webIndex = Bun.file(new URL('index.html', webDist))
   if (await webIndex.exists()) {
-    app.get('/', ({ set }) => {
+    const serveWeb = ({ set }: { set: { headers: Record<string, unknown> } }) => {
       set.headers['Cache-Control'] = 'no-cache'
       return webIndex
-    })
+    }
+    app.get('/', serveWeb)
+      .get('/setup', serveWeb)
       .get('/favicon.svg', () => Bun.file(new URL('favicon.svg', webDist)))
       .get('/assets/:file', async ({ params, set }) => {
         if (/^[\w-]+\.[\w.]+$/.test(params.file)) {

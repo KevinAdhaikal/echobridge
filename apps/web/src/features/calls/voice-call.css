@@ -35,6 +35,15 @@
 .theme-dark .voice-participant .voice-connection { color: #f4cf8c; }
 .theme-dark .voice-participant .connected { color: #81d3ad; }
 .voice-participant .voice-error { color: var(--ui-danger); }
+.voice-captions { display: grid; gap: 10px; padding: 14px 18px; border-top: 1px solid var(--ui-border); }
+.voice-captions h3 { margin: 0; color: var(--ui-text); font-size: 14px; }
+.voice-captions-header p, .voice-captions-status { margin: 4px 0 0; color: var(--ui-secondary); font-size: 12px; }
+.voice-captions-error { margin: 0; color: var(--ui-danger); font-size: 13px; }
+.voice-captions-log { display: grid; gap: 8px; max-height: min(240px, 30dvh); overflow-y: auto; margin: 0; padding: 0; list-style: none; }
+.voice-captions-log li { padding: 9px 12px; border: 1px solid var(--ui-border); border-radius: 8px; background: var(--ui-surface); overflow-wrap: anywhere; }
+.voice-captions-log small { color: var(--ui-secondary); font-size: 11px; font-weight: 700; }
+.voice-captions-log p { margin: 2px 0 7px; color: var(--ui-secondary); font-size: 13px; line-height: 1.45; white-space: pre-wrap; }
+.voice-captions-log .voice-caption-translation { margin-bottom: 0; color: var(--ui-text); font-weight: 650; }
 .voice-call-controls { display: flex; flex-wrap: wrap; align-items: start; justify-content: center; gap: 8px clamp(5px, 3vw, 22px); padding: 12px 8px; border-top: 1px solid var(--ui-border); }
 .call-action {
   display: grid;

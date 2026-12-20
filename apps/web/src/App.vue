@@ -159,6 +159,9 @@ const isAuthenticated = ref(false)
 const authReady = ref(false)
 const setupStatus = ref<SetupStatus | null>(null)
 const setupError = ref('')
+const setupRequested = ref(window.location.pathname === '/setup')
+const showSetup = computed(() => Boolean(setupError.value || setupStatus.value?.required ||
+  (setupRequested.value && setupStatus.value && !setupStatus.value.geminiAvailable)))
 const authMode = ref<'login' | 'register'>('register')
 const authBusy = ref(false)
 const authError = ref('')
@@ -468,6 +471,11 @@ async function loadInstallation() {
     return
   }
   if (setupStatus.value.required) return
+  if (setupRequested.value) {
+    if (!setupStatus.value.geminiAvailable) return
+    window.history.replaceState(null, '', '/')
+    setupRequested.value = false
+  }
   const token = sessionStorage.getItem('echobridge-token')
   if (!token) {
     authReady.value = true
@@ -485,8 +493,19 @@ async function loadInstallation() {
 }
 
 async function completeInstallation(input: SetupInput) {
-  await apiRequest('/api/setup', { method: 'POST', body: JSON.stringify(input) })
+  const path = setupStatus.value?.required === false ? '/api/setup/gemini' : '/api/setup'
+  await apiRequest(path, { method: 'POST', body: JSON.stringify(input) })
   await loadInstallation()
+}
+
+function openCaptionSocket(callId: string) {
+  const token = sessionStorage.getItem('echobridge-token')
+  if (!token) throw new Error('Sign in to use live captions.')
+  const url = new URL(`${API_URL}/api/voice-calls/${encodeURIComponent(callId)}/captions`, window.location.href)
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+  const socket = new WebSocket(url)
+  socket.addEventListener('open', () => socket.send(JSON.stringify({ token })), { once: true })
+  return socket
 }
 
 onMounted(() => {
@@ -834,7 +853,7 @@ function cancelProfileChanges() {
 </script>
 
 <template>
-  <SetupPage v-if="setupStatus?.required || setupError" :theme="theme" :status="setupStatus"
+  <SetupPage v-if="showSetup" :theme="theme" :status="setupStatus"
     :status-error="setupError" :complete="completeInstallation" @retry="loadInstallation" @toggle-theme="toggleTheme" />
   <div v-else-if="authReady && isAuthenticated" :class="['app-shell', { 'sidebar-collapsed': sidebarCollapsed, 'theme-dark': theme === 'dark' }]">
     <WorkspaceSidebar :collapsed="sidebarCollapsed" :page="activePage" :account="sidebarAccount"
@@ -1003,10 +1022,12 @@ function cancelProfileChanges() {
             @open="openLog" @call="redial" @remove="deleteCall" />
         </template>
 
-        <ProfileSettings v-else-if="activePage === 'profile'" v-model:draft="profileDraft"
-          :profile="currentUser" :languages="languages" :dirty="profileDirty"
-          :form-saving="profileSaving" :media-saving="profileMediaSaving" :error="profileSaveError"
-          :save-media="saveProfileMedia" :change-password="changePassword" @save="saveProfile" @reset="cancelProfileChanges" />
+        <template v-else-if="activePage === 'profile'">
+          <ProfileSettings v-model:draft="profileDraft" :profile="currentUser" :languages="languages" :dirty="profileDirty"
+            :form-saving="profileSaving" :media-saving="profileMediaSaving" :error="profileSaveError"
+            :save-media="saveProfileMedia" :change-password="changePassword" @save="saveProfile" @reset="cancelProfileChanges" />
+          <a v-if="!setupStatus?.geminiAvailable" class="button button-quiet" href="/setup">Set up live captions</a>
+        </template>
       </div>
     </main>
 
@@ -1067,6 +1088,7 @@ function cancelProfileChanges() {
 
     <VoiceCall v-if="voiceCall && callPeer && !incomingCall" :key="voiceCall.id" :call-id="voiceCall.id"
       :participant="callPeer" :accepted="voiceCall.accepted"
+      :captions-available="Boolean(setupStatus?.geminiAvailable)" :open-caption-socket="openCaptionSocket"
       :ending="callBusy" :error="callError" :load-token="loadCallToken" :mark-ready="markCallReady" @end="endCall" />
 
     <svg class="button-filter" aria-hidden="true">

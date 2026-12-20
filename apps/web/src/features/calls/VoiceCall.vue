@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowReactive, watch } from 'vue'
-import { AudioLines, Mic, MicOff, PhoneOff, Volume2, VolumeX } from 'lucide-vue-next'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, watch } from 'vue'
+import { AudioLines, Captions, Mic, MicOff, PhoneOff, Volume2, VolumeX } from 'lucide-vue-next'
 import { ConnectionState, createLocalAudioTrack, Room, RoomEvent, Track } from 'livekit-client'
 import type { LocalAudioTrack, RemoteTrack } from 'livekit-client'
 import { formatCallOffset } from './translation-log'
+import { useLiveCaptions } from './live-captions'
 
 const props = defineProps<{
   callId: string
@@ -11,6 +12,8 @@ const props = defineProps<{
   accepted: boolean
   ending: boolean
   error: string
+  captionsAvailable: boolean
+  openCaptionSocket: (id: string) => WebSocket
   loadToken: (id: string) => Promise<{ url: string; token: string }>
   markReady: (id: string) => Promise<void>
 }>()
@@ -23,6 +26,12 @@ const speaker = ref(true)
 const autoplayBlocked = ref(false)
 const roomState = ref(ConnectionState.Disconnected)
 const subscribedAudio = shallowReactive(new Set<RemoteTrack>())
+const captionTrack = computed(() => subscribedAudio.values().next().value?.mediaStreamTrack)
+const captionLog = ref<HTMLElement>()
+const {
+  enabled: captionsEnabled, ready: captionsReady, error: captionError,
+  entries: captions, toggle: toggleCaptions, stop: stopCaptions,
+} = useLiveCaptions(captionTrack, () => props.openCaptionSocket(props.callId))
 const microphonePublished = ref(false)
 const changingMic = ref(false)
 const mediaError = ref('')
@@ -49,6 +58,7 @@ const status = computed(() => {
 })
 
 function stopMedia() {
+  stopCaptions()
   stopped.value = true
   const current = room
   room = undefined
@@ -161,6 +171,11 @@ function updateElapsed() {
 }
 
 watch(() => props.accepted, (accepted) => { if (accepted) void connect() })
+watch(captions, () => {
+  void nextTick(() => {
+    if (captionLog.value) captionLog.value.scrollTop = captionLog.value.scrollHeight
+  })
+})
 watch(connected, (hasAudio) => {
   if (!hasAudio) return
   connectedAt ??= Date.now()
@@ -203,6 +218,24 @@ onBeforeUnmount(() => {
       </section>
       <div ref="remoteAudio" hidden></div>
     </div>
+    <section v-if="captionsEnabled" class="voice-captions" aria-labelledby="voice-captions-title">
+      <div class="voice-captions-header">
+        <h3 id="voice-captions-title">Live transcription & translation</h3>
+        <p>Audio for captions is sent to Google Gemini.</p>
+      </div>
+      <p v-if="captionError" class="voice-captions-error" role="alert">{{ captionError }}</p>
+      <p v-else-if="!captions.length" class="voice-captions-status" role="status">
+        {{ captionsReady ? `Listening to ${participant.name}…` : 'Starting live captions…' }}
+      </p>
+      <ol v-if="captions.length" ref="captionLog" class="voice-captions-log" role="log" aria-live="polite">
+        <li v-for="caption in captions" :key="caption.id">
+          <small>Original</small>
+          <p dir="auto">{{ caption.transcript }}</p>
+          <small>{{ caption.language || 'Translation' }}</small>
+          <p class="voice-caption-translation" dir="auto">{{ caption.translation }}</p>
+        </li>
+      </ol>
+    </section>
     <footer class="voice-call-controls" aria-label="Call controls">
       <button class="call-action" type="button" :aria-pressed="muted" :disabled="!microphonePublished || ending || changingMic" @click="toggleMicrophone">
         <span><MicOff v-if="muted" :size="19" aria-hidden="true" /><Mic v-else :size="19" aria-hidden="true" /></span>
@@ -211,6 +244,10 @@ onBeforeUnmount(() => {
       <button class="call-action" type="button" :aria-pressed="speaker" :disabled="!accepted || ending" @click="toggleSpeaker">
         <span><Volume2 v-if="speaker" :size="19" aria-hidden="true" /><VolumeX v-else :size="19" aria-hidden="true" /></span>
         Speaker
+      </button>
+      <button v-if="captionsAvailable" class="call-action" type="button" :aria-pressed="captionsEnabled"
+        :disabled="(!connected && !captionsEnabled) || ending" @click="toggleCaptions">
+        <span><Captions :size="19" aria-hidden="true" /></span> {{ captionsEnabled ? 'Hide captions' : 'Show captions' }}
       </button>
       <button class="call-action call-action-end" type="button" :disabled="ending" @click="end()">
         <span><PhoneOff :size="19" aria-hidden="true" /></span> {{ accepted ? 'End call' : 'Cancel' }}
