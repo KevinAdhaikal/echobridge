@@ -55,34 +55,12 @@
 .translation-log-entry details { margin-top: 5px; color: var(--ui-secondary); font-size: 13px; }
 .translation-log-entry summary { width: fit-content; cursor: pointer; }
 .translation-log-entry details p { margin-top: 4px; }
-.call-ended-dialog {
-  width: min(390px, calc(100% - 28px));
-  max-height: calc(100dvh - 28px);
-  overflow: auto;
-  padding: 22px;
-  border: 1px solid var(--ui-border-strong);
-  border-radius: 13px;
-  background: var(--ui-surface);
-  color: var(--ui-text);
-  box-shadow: 0 16px 60px #15182455;
-}
-.call-ended-dialog::backdrop { background: var(--call-backdrop); }
-.call-ended-dialog h2 { margin: 0 0 6px; font: 800 22px Manrope, sans-serif; }
-.call-ended-dialog p { margin: 0 0 12px; }
-.call-ended-dialog footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 15px; }
-.call-ended-success {
-  display: grid; place-items: center; width: 40px; height: 40px; margin-bottom: 12px;
-  color: #13714d; background: #e9f7ef; border-radius: 50%;
-}
-.theme-dark .call-ended-success { color: #81d3ad; background: #142f24; }
-.call-ended-meta { color: var(--ui-secondary); font-size: 13px; }
-.call-ended-error { color: var(--ui-danger); }
 
 @media (max-width: 560px) {
   .translation-log-heading { align-items: flex-start; }
   .translation-log-entry { grid-template-columns: 45px minmax(0, 1fr); padding: 11px; }
   .translation-log-entry summary { min-height: 40px; align-content: center; }
-  .translation-log-button, .call-ended-dialog .button { min-height: 44px; }
+  .translation-log-button { min-height: 44px; }
   .recent-panel .call-row { grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px; }
   .recent-panel .call-row .call-status { display: none; }
   .recent-panel .call-row .call-duration { min-width: 0; }

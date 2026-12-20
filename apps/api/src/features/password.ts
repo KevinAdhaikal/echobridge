@@ -8,7 +8,7 @@ type PasswordInput = {
   signOutOthers?: unknown
 }
 
-export function passwordRoutes(db: Database, authenticate: Authenticate) {
+export function passwordRoutes(db: Database, authenticate: Authenticate, sessionsRevoked: (userId: number) => void) {
   const update = db.transaction((id: number, token: string, previousHash: string, nextHash: string, signOutOthers: boolean) => {
     // Verification and hashing run asynchronously. Recheck the session and password at write time.
     const result = db.query(`
@@ -47,6 +47,7 @@ export function passwordRoutes(db: Database, authenticate: Authenticate) {
       set.status = 409
       return { error: 'Your session or password changed. Sign in again and retry.' }
     }
+    if (signOutOthers) sessionsRevoked(user.id)
     return { status: 'ok' }
   })
 }

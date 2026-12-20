@@ -1,20 +1,19 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
 import CustomSelect from './CustomSelect.vue'
 import ThemeToggle from './components/ThemeToggle.vue'
 import ProfileSettings from './features/profile/ProfileSettings.vue'
 import { editableProfile, initialsFor } from './features/profile/profile'
 import type { LanguageOption, PasswordChange, Profile, ProfileImage, ProfileResponse } from './features/profile/profile'
-import VoiceCall from './features/calls/VoiceCall.vue'
-import CallEnded from './features/calls/CallEnded.vue'
 import CallHistory from './features/calls/CallHistory.vue'
 import CallLogButton from './features/calls/CallLogButton.vue'
 import CallTranslationLog from './features/calls/CallTranslationLog.vue'
-import { callTypeLabel, formatCallOffset } from './features/calls/translation-log'
+import { callTypeLabel } from './features/calls/translation-log'
 import type { CallRecord, TranslationLog } from './features/calls/translation-log'
 import WorkspaceSidebar from './features/workspace/WorkspaceSidebar.vue'
 import WorkspaceTopBar from './features/workspace/WorkspaceTopBar.vue'
 import { useGreeting } from './features/workspace/greeting'
+import { listenForWorkspaceEvents } from './features/workspace/events'
 import { contactPresence, isAvailable, presenceLabel } from './features/workspace/presence'
 import type { ContactPresence, PresenceSettings } from './features/workspace/presence'
 import {
@@ -22,7 +21,7 @@ import {
   Globe2,
   MoreHorizontal, Phone,
   PhoneCall, PhoneIncoming, PhoneMissed, PhoneOutgoing, PhoneOff,
-  Plus, Search, ShieldCheck,
+  Plus, Search,
   UserRoundPlus, Users, X,
 } from 'lucide-vue-next'
 
@@ -68,17 +67,15 @@ type ContactResponse = {
 type CallResponse = ContactResponse & {
   direction: CallRecord['status']; duration_seconds: number; created_at: string; has_transcript?: number
 }
-type EndedCall = {
-  participant: Contact
-  clientId: string
+type VoiceCallResponse = {
+  id: string
   direction: 'incoming' | 'outgoing'
-  finishedAt: number
-  durationSeconds: number
-  transcript: TranslationLog | null
-  saving: boolean
-  error: string
-  record: CallRecord | null
+  accepted: boolean
+  startedAt: number | null
+  peer: ContactResponse
 }
+
+const VoiceCall = defineAsyncComponent(() => import('./features/calls/VoiceCall.vue'))
 
 const languages: LanguageOption[] = [
   { code: 'id', name: 'Indonesian', region: 'Indonesia', flag: '🇮🇩' },
@@ -103,12 +100,15 @@ const sentRequests = ref<string[]>([])
 const friendSearchResult = ref<Contact | null>(null)
 const callHistory = ref<CallRecord[]>([])
 const selectedLog = ref<CallRecord | null>(null)
-const endedCall = ref<EndedCall | null>(null)
 const availability = ref<PresenceSettings>({ presence: 'online', statusMessage: '' })
 let contactRequest = 0
-let callHistoryRevision = 0
-let activityUpdate = Promise.resolve()
-let presenceTimer: number | undefined
+let friendRequest = 0
+let historyRequest = 0
+let accountRequest = 0
+let fallbackTimer: number | undefined
+let workspaceStream: AbortController | undefined
+let streamReady = false
+let workspaceRefreshFailed = false
 
 const activePage = ref('home')
 
@@ -139,12 +139,20 @@ const addFriendOpen = ref(false)
 const addFriendQuery = ref('')
 const addFriendNotice = ref('')
 const searchQuery = ref('')
-const activeCall = ref<Contact | null>(null)
-const incomingCall = ref<Contact | null>(null)
-const callStartedAt = ref<number | null>(null)
-let callDirection: 'incoming' | 'outgoing' = 'outgoing'
-let clientCallId = ''
-const API_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:3001'
+const voiceCall = ref<VoiceCallResponse | null>(null)
+const callBusy = ref(false)
+const callError = ref('')
+let voiceRevision = 0
+let pollingCall = false
+let pendingVoicePoll = false
+let voiceRefreshFailed = false
+let voiceTimer: number | undefined
+const callPeer = computed(() => {
+  const peer = voiceCall.value?.peer
+  return peer ? contacts.value.find((contact) => contact.id === peer.id) ?? toContact(peer) : null
+})
+const incomingCall = computed(() => voiceCall.value?.direction === 'incoming' && !voiceCall.value.accepted ? callPeer.value : null)
+const API_URL = import.meta.env.VITE_API_URL || ''
 const isAuthenticated = ref(false)
 const authReady = ref(false)
 const authMode = ref<'login' | 'register'>('register')
@@ -173,10 +181,7 @@ async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T
     },
   })
   const payload = await response.json().catch(() => ({}))
-  if (response.status === 401 && token && isAuthenticated.value && token === sessionStorage.getItem('echobridge-token')) {
-    clearSession()
-    authError.value = 'Your session has ended. Sign in again to continue.'
-  }
+  if (response.status === 401 && token) sessionExpired(token)
   if (!response.ok) throw new Error(payload.error ?? `Request failed (${response.status})`)
   return payload as T
 }
@@ -219,33 +224,106 @@ function durationLabel(seconds: number) {
   return seconds >= 60 ? `${Math.floor(seconds / 60)} min` : seconds ? `${seconds} sec` : '—'
 }
 
-async function refreshWorkspace() {
+async function refreshFriendRequests() {
+  const request = ++friendRequest
   const session = sessionStorage.getItem('echobridge-token')
-  const callRevision = callHistoryRevision
-  const [requestsResult, callsResult] = await Promise.all([
-    apiRequest<{ incoming: ContactResponse[]; outgoing: ContactResponse[] }>('/api/friend-requests'),
-    apiRequest<{ calls: CallResponse[] }>('/api/calls'),
-    refreshContacts(),
-  ])
-  if (session !== sessionStorage.getItem('echobridge-token')) return
-  requests.value = requestsResult.incoming.map(toContact)
-  outgoingRequests.value = requestsResult.outgoing.map(toContact)
+  const result = await apiRequest<{ incoming: ContactResponse[]; outgoing: ContactResponse[] }>('/api/friend-requests')
+  if (request !== friendRequest || session !== sessionStorage.getItem('echobridge-token')) return
+  requests.value = result.incoming.map(toContact)
+  outgoingRequests.value = result.outgoing.map(toContact)
   sentRequests.value = outgoingRequests.value.map((request) => request.username.toLowerCase())
-  if (callRevision === callHistoryRevision) {
-    callHistory.value = callsResult.calls.map((call) => ({
-      ...toContact(call),
-      status: call.direction,
-      date: new Date(call.created_at.replace(' ', 'T') + 'Z').toLocaleString(),
-      duration: durationLabel(call.duration_seconds),
-      hasTranscript: Boolean(call.has_transcript),
-    }))
-  }
+}
+
+async function refreshHistory() {
+  const request = ++historyRequest
+  const session = sessionStorage.getItem('echobridge-token')
+  const result = await apiRequest<{ calls: CallResponse[] }>('/api/calls')
+  if (request !== historyRequest || session !== sessionStorage.getItem('echobridge-token')) return
+  callHistory.value = result.calls.map((call) => ({
+    ...toContact(call),
+    status: call.direction,
+    date: new Date(call.created_at.replace(' ', 'T') + 'Z').toLocaleString(),
+    duration: durationLabel(call.duration_seconds),
+    hasTranscript: Boolean(call.has_transcript),
+  }))
+}
+
+function refreshFriends() {
+  return Promise.all([refreshContacts(), refreshFriendRequests()])
+}
+
+function refreshWorkspace() {
+  return Promise.all([refreshFriends(), refreshHistory()])
+}
+
+async function refreshAccount() {
+  const request = ++accountRequest
+  const session = sessionStorage.getItem('echobridge-token')
+  const { user } = await apiRequest<{ user: ProfileResponse }>('/api/profile')
+  if (request !== accountRequest || session !== sessionStorage.getItem('echobridge-token')) return
+  availability.value = { presence: user.presence ?? 'online', statusMessage: user.statusMessage ?? '' }
+}
+
+function sessionExpired(token: string) {
+  if (!isAuthenticated.value || token !== sessionStorage.getItem('echobridge-token')) return
+  clearSession()
+  authError.value = 'Your session has ended. Sign in again to continue.'
+}
+
+function refreshFromEvent(...updates: Promise<unknown>[]) {
+  void Promise.all(updates).catch(() => { workspaceRefreshFailed = true })
+}
+
+function startWorkspaceStream() {
+  const token = sessionStorage.getItem('echobridge-token')
+  if (!isAuthenticated.value || !token || workspaceStream) return
+  const controller = new AbortController()
+  workspaceStream = controller
+  void listenForWorkspaceEvents({
+    url: API_URL + '/api/events',
+    token,
+    signal: controller.signal,
+    receive(event) {
+      switch (event) {
+        case 'ready':
+          streamReady = true
+          workspaceRefreshFailed = false
+          refreshFromEvent(refreshWorkspace(), refreshAccount())
+          void pollVoiceCall()
+          break
+        case 'account':
+          refreshFromEvent(refreshAccount())
+          break
+        case 'contacts':
+          refreshFromEvent(refreshContacts())
+          break
+        case 'friends':
+          refreshFromEvent(refreshFriends())
+          break
+        case 'history':
+          refreshFromEvent(refreshHistory())
+          break
+        case 'voice':
+          void pollVoiceCall()
+          break
+      }
+    },
+    disconnected() { streamReady = false },
+    unauthorized() { sessionExpired(token) },
+  })
+}
+
+function stopWorkspaceStream() {
+  workspaceStream?.abort()
+  workspaceStream = undefined
+  streamReady = false
 }
 
 function beginSession(user: ProfileResponse) {
   availability.value = { presence: user.presence ?? 'online', statusMessage: user.statusMessage ?? '' }
   applyUser(user)
   isAuthenticated.value = true
+  startWorkspaceStream()
 }
 
 function applyUser(user: ProfileResponse, resetDraft = true) {
@@ -340,19 +418,23 @@ function confirmSignOut() {
 }
 
 async function signOut() {
-  try { await apiRequest('/api/auth/logout', { method: 'POST' }) } catch { /* Temporary API may already be stopped. */ }
+  try { await apiRequest('/api/auth/logout', { method: 'POST' }) } catch { /* Clear the local session if the API is unreachable. */ }
   clearSession()
 }
 
 function clearSession() {
+  stopWorkspaceStream()
   sessionStorage.removeItem('echobridge-token')
   closeConfirmation()
   addFriendOpen.value = false
-  activeCall.value = null
-  incomingCall.value = null
-  callStartedAt.value = null
+  voiceRevision++
+  pendingVoicePoll = false
+  voiceRefreshFailed = false
+  workspaceRefreshFailed = false
+  voiceCall.value = null
+  callBusy.value = false
+  callError.value = ''
   selectedLog.value = null
-  endedCall.value = null
   contacts.value = []
   requests.value = []
   outgoingRequests.value = []
@@ -375,8 +457,13 @@ function updateSidebarLayout(event: MediaQueryListEvent) {
 
 onMounted(async () => {
   narrowWorkspace.addEventListener('change', updateSidebarLayout)
-  window.addEventListener('focus', refreshVisiblePresence)
-  presenceTimer = window.setInterval(refreshVisiblePresence, 15000)
+  window.addEventListener('focus', refreshWithoutStream)
+  window.addEventListener('pageshow', startWorkspaceStream)
+  window.addEventListener('pagehide', leaveCallOnPageHide)
+  voiceTimer = window.setInterval(() => {
+    if (!streamReady || voiceRefreshFailed) void pollVoiceCall()
+  }, 1500)
+  fallbackTimer = window.setInterval(refreshWithoutStream, 15_000)
   sweetAlertAvailable.value = Boolean(window.Swal)
   const token = sessionStorage.getItem('echobridge-token')
   if (!token) {
@@ -386,7 +473,6 @@ onMounted(async () => {
   try {
     const result = await apiRequest<{ user: ProfileResponse }>('/api/auth/me')
     beginSession(result.user)
-    void setCallActivity(false)
     await refreshWorkspace().catch(() => notify('Could not load workspace', 'Refresh the page to try again.', 'error'))
   } catch {
     sessionStorage.removeItem('echobridge-token')
@@ -396,8 +482,12 @@ onMounted(async () => {
 })
 onBeforeUnmount(() => {
   narrowWorkspace.removeEventListener('change', updateSidebarLayout)
-  window.removeEventListener('focus', refreshVisiblePresence)
-  window.clearInterval(presenceTimer)
+  window.removeEventListener('focus', refreshWithoutStream)
+  window.removeEventListener('pageshow', startWorkspaceStream)
+  window.removeEventListener('pagehide', leaveCallOnPageHide)
+  window.clearInterval(voiceTimer)
+  window.clearInterval(fallbackTimer)
+  stopWorkspaceStream()
 })
 
 const profileDirty = computed(() =>
@@ -407,7 +497,6 @@ const profileDirty = computed(() =>
   profileDraft.value.regionCode !== currentUser.value.regionCode ||
   profileDraft.value.languageCode !== currentUser.value.languageCode,
 )
-const preferredLanguage = computed(() => languages.find((item) => item.code === currentUser.value.languageCode) ?? languages[0]!)
 const filteredContacts = computed(() => contacts.value.filter((contact) =>
   `${contact.name} ${contact.username} ${contact.country}`.toLowerCase().includes(searchQuery.value.toLowerCase()),
 ))
@@ -421,101 +510,126 @@ function go(page: string) {
   if (narrowWorkspace.matches) sidebarCollapsed.value = true
 }
 
-function refreshVisiblePresence() {
-  if (isAuthenticated.value && document.visibilityState === 'visible') void refreshContacts().catch(() => {})
+function refreshWithoutStream() {
+  if ((!streamReady || workspaceRefreshFailed) && isAuthenticated.value && document.visibilityState === 'visible') {
+    workspaceRefreshFailed = false
+    refreshFromEvent(refreshWorkspace(), refreshAccount())
+  }
 }
 
 async function savePresence(changes: Partial<PresenceSettings>) {
+  const request = ++accountRequest
   const session = sessionStorage.getItem('echobridge-token')
   const result = await apiRequest<PresenceSettings>('/api/presence', {
     method: 'PATCH', body: JSON.stringify(changes),
   })
-  if (session === sessionStorage.getItem('echobridge-token')) {
+  if (request === accountRequest && session === sessionStorage.getItem('echobridge-token')) {
     availability.value = { presence: result.presence, statusMessage: result.statusMessage }
   }
 }
 
-function setCallActivity(inCall: boolean) {
-  const session = sessionStorage.getItem('echobridge-token')
-  activityUpdate = activityUpdate.then(async () => {
-    if (session && sessionStorage.getItem('echobridge-token') === session) {
-      await apiRequest('/api/presence', { method: 'PATCH', body: JSON.stringify({ inCall }) })
-    }
-  }).catch(() => {})
-  return activityUpdate
+function voiceRequest<T>(path: string, body?: object, keepalive = false) {
+  return apiRequest<T>('/api/voice-calls' + path, {
+    method: 'POST', body: JSON.stringify(body),
+    signal: AbortSignal.timeout(15_000), keepalive,
+  })
 }
 
-function startCall(contact: Contact, direction: 'incoming' | 'outgoing' = 'outgoing') {
-  if (activeCall.value || endedCall.value || (direction === 'outgoing' && !isAvailable(contact.status))) return
-  clientCallId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
-  activeCall.value = contact
-  callStartedAt.value = null
-  callDirection = direction
-  incomingCall.value = null
-}
-function acceptIncomingCall() {
-  const caller = incomingCall.value
-  if (!caller) return
-  startCall(caller, 'incoming')
-  connectCall()
-}
-function declineIncomingCall() {
-  incomingCall.value = null
-}
-function connectCall() {
-  if (!activeCall.value || callStartedAt.value !== null) return
-  callStartedAt.value = Date.now()
-  void setCallActivity(true)
-}
-
-function endCall(transcript: TranslationLog | null) {
-  const participant = activeCall.value
-  const startedAt = callStartedAt.value
-  if (!participant) return
-  activeCall.value = null
-  callStartedAt.value = null
-  if (startedAt === null) return
-  void setCallActivity(false)
-  const finishedAt = Date.now()
-  const lastOffset = transcript?.entries.reduce((last, entry) => Math.max(last, entry.offsetSeconds), 0) ?? 0
-  endedCall.value = {
-    participant, clientId: clientCallId, direction: callDirection, finishedAt, transcript,
-    durationSeconds: Math.max(lastOffset, Math.floor((finishedAt - startedAt) / 1000)),
-    saving: false, error: '', record: null,
+async function pollVoiceCall() {
+  if (!isAuthenticated.value) return
+  if (pollingCall || callBusy.value) {
+    pendingVoicePoll = true
+    return
   }
-  void persistEndedCall()
-}
-
-async function persistEndedCall() {
-  const ended = endedCall.value
-  if (!ended || ended.saving || ended.record) return
-  ended.saving = true
-  ended.error = ''
+  pendingVoicePoll = false
+  const revision = voiceRevision
+  const previous = voiceCall.value
+  pollingCall = true
   try {
-    const saved = await apiRequest<{ id: number; hasTranscript: boolean }>('/api/calls', {
-      method: 'POST',
-      body: JSON.stringify({
-        recipientId: ended.participant.id, direction: ended.direction, durationSeconds: ended.durationSeconds,
-        clientId: ended.clientId, transcript: ended.transcript ?? undefined,
-      }),
-    })
-    if (endedCall.value !== ended) return
-    const record: CallRecord = {
-      ...ended.participant,
-      id: saved.id,
-      status: ended.direction,
-      date: new Date(ended.finishedAt).toLocaleString(),
-      duration: durationLabel(ended.durationSeconds),
-      hasTranscript: saved.hasTranscript,
+    const { call } = await voiceRequest<{ call: VoiceCallResponse | null }>('/poll')
+    if (revision !== voiceRevision) return
+    voiceRefreshFailed = false
+    voiceCall.value = call
+    if (previous?.id !== call?.id) callError.value = ''
+    if (previous && previous.id !== call?.id) {
+      if (previous.direction === 'outgoing' || previous.accepted) {
+        notify('Call ended', previous.startedAt === null ? 'The call ended before audio connected.' : 'The voice call has ended.')
+      }
+      void refreshHistory().catch(() => {})
     }
-    ended.record = record
-    callHistoryRevision++
-    callHistory.value = [record, ...callHistory.value.filter((other) => other.id !== record.id)]
-  } catch (cause) {
-    ended.error = cause instanceof Error ? cause.message : 'Could not save the call. Try again.'
+  } catch {
+    if (revision === voiceRevision) voiceRefreshFailed = true
   } finally {
-    ended.saving = false
+    pollingCall = false
+    if (pendingVoicePoll && !callBusy.value) void pollVoiceCall()
   }
+}
+
+async function changeVoiceCall(action: () => Promise<void>, failure: string) {
+  if (callBusy.value) return
+  const revision = ++voiceRevision
+  callBusy.value = true
+  callError.value = ''
+  try {
+    await action()
+  } catch (error) {
+    if (revision !== voiceRevision) return
+    callError.value = error instanceof Error ? error.message : 'Please try again.'
+    if (!voiceCall.value) notify(failure, callError.value, 'error')
+  } finally {
+    if (revision === voiceRevision) {
+      callBusy.value = false
+      if (pendingVoicePoll) void pollVoiceCall()
+    }
+  }
+}
+
+function startCall(contact: Contact) {
+  if (voiceCall.value || !isAvailable(contact.status)) return
+  void changeVoiceCall(async () => {
+    const revision = voiceRevision
+    const { call } = await voiceRequest<{ call: VoiceCallResponse }>('', { recipientId: contact.id })
+    if (revision === voiceRevision) voiceCall.value = call
+  }, 'Could not place call')
+}
+
+function acceptIncomingCall() {
+  const invitation = voiceCall.value
+  if (!invitation || !incomingCall.value) return
+  void changeVoiceCall(async () => {
+    const revision = voiceRevision
+    const { call } = await voiceRequest<{ call: VoiceCallResponse }>(`/${invitation.id}/accept`)
+    if (revision === voiceRevision) voiceCall.value = call
+  }, 'Could not accept call')
+}
+
+function endCall(message?: string) {
+  const call = voiceCall.value
+  if (!call) return
+  void changeVoiceCall(async () => {
+    const revision = voiceRevision
+    await voiceRequest(`/${call.id}/end`)
+    if (revision !== voiceRevision) return
+    voiceCall.value = null
+    void refreshHistory().catch(() => {})
+    if (message) notify('Call ended', message, 'error')
+  }, 'Could not end call')
+}
+
+function leaveCallOnPageHide() {
+  stopWorkspaceStream()
+  const call = voiceCall.value
+  if (call && (call.direction === 'outgoing' || call.accepted)) {
+    void voiceRequest(`/${call.id}/end`, undefined, true).catch(() => {})
+  }
+}
+
+function loadCallToken(id: string) {
+  return voiceRequest<{ url: string; token: string }>(`/${id}/token`)
+}
+
+async function markCallReady(id: string) {
+  await voiceRequest(`/${id}/ready`)
 }
 
 function languageName(code: string) {
@@ -525,13 +639,6 @@ function languageName(code: string) {
 function openLog(call: CallRecord) {
   go('calls')
   selectedLog.value = call
-}
-
-function closeEndedCall(open: boolean) {
-  const record = endedCall.value?.record
-  endedCall.value = null
-  if (open && record?.hasTranscript) openLog(record)
-  else go('calls')
 }
 
 async function loadTranslationLog(id: number, signal: AbortSignal) {
@@ -557,7 +664,7 @@ async function acceptRequest(person: Contact) {
   if (!person.requestId) return
   try {
     await apiRequest(`/api/friend-requests/${person.requestId}/accept`, { method: 'POST' })
-    await refreshWorkspace()
+    await refreshFriends()
     notify('Friend request accepted', `${person.name} is now in your friends list.`)
   } catch (error) {
     notify('Could not accept request', error instanceof Error ? error.message : 'Please try again.', 'error')
@@ -567,7 +674,7 @@ async function declineRequest(person: Contact) {
   if (!person.requestId) return
   try {
     await apiRequest(`/api/friend-requests/${person.requestId}`, { method: 'DELETE' })
-    await refreshWorkspace()
+    await refreshFriends()
     notify('Request declined', `The request from ${person.name} was removed.`)
   } catch (error) {
     notify('Could not decline request', error instanceof Error ? error.message : 'Please try again.', 'error')
@@ -577,7 +684,7 @@ async function cancelOutgoingRequest(person: Contact) {
   if (!person.requestId) return
   try {
     await apiRequest(`/api/friend-requests/${person.requestId}`, { method: 'DELETE' })
-    await refreshWorkspace()
+    await refreshFriends()
     notify('Request cancelled', `Your request to ${person.name} was cancelled.`)
   } catch (error) {
     notify('Could not cancel request', error instanceof Error ? error.message : 'Please try again.', 'error')
@@ -587,7 +694,7 @@ async function removeFriend(person: Contact) {
   askConfirmation('Remove friend?', `${person.name} will be removed from your friends list.`, async () => {
     try {
       await apiRequest(`/api/friends/${person.id}`, { method: 'DELETE' })
-      await refreshWorkspace()
+      await refreshFriends()
       notify('Friend removed', `${person.name} is no longer in your friends list.`)
     } catch (error) {
       notify('Could not remove friend', error instanceof Error ? error.message : 'Please try again.', 'error')
@@ -598,8 +705,7 @@ async function deleteCall(call: CallRecord) {
   askConfirmation('Delete call record?', `The call record with ${call.name} and your translation log for it will be removed from your history.`, async () => {
     try {
       await apiRequest(`/api/calls/${call.id}`, { method: 'DELETE' })
-      callHistoryRevision++
-      await refreshWorkspace()
+      await refreshHistory()
       notify('Call record deleted', 'The call history has been updated.')
     } catch (error) {
       notify('Could not delete call record', error instanceof Error ? error.message : 'Please try again.', 'error')
@@ -636,7 +742,7 @@ async function confirmFriendRequest() {
   try {
     await apiRequest('/api/friend-requests', { method: 'POST', body: JSON.stringify({ username: person.username }) })
     friendSearchResult.value = null
-    await refreshWorkspace()
+    await refreshFriends()
     addFriendOpen.value = false
     addFriendQuery.value = ''
     addFriendNotice.value = ''
@@ -929,19 +1035,16 @@ function cancelProfileChanges() {
         <h2 id="incoming-title">{{ incomingCall.name }}</h2>
         <p class="dialog-copy">{{ incomingCall.flag }} {{ incomingCall.country }} · {{ incomingCall.language }}</p>
         <div class="incoming-actions">
-          <button class="incoming-decline" type="button" @click="declineIncomingCall"><PhoneOff :size="19" /> Decline</button>
-          <button class="incoming-accept" type="button" @click="acceptIncomingCall"><Phone :size="19" /> Accept</button>
+          <button class="incoming-decline" type="button" :disabled="callBusy" @click="endCall()"><PhoneOff :size="19" /> Decline</button>
+          <button class="incoming-accept" type="button" :disabled="callBusy" @click="acceptIncomingCall"><Phone :size="19" /> Accept</button>
         </div>
-        <p class="dialog-footnote"><ShieldCheck :size="14" /> Voice call only · No video or messaging</p>
+        <p v-if="callError" class="dialog-copy" role="alert">{{ callError }}</p>
       </section>
     </div>
 
-    <VoiceCall v-if="activeCall" :key="clientCallId" :participant="activeCall" :language="preferredLanguage"
-      :connected-at="callStartedAt" @connect="connectCall" @end="endCall" />
-    <CallEnded v-if="endedCall" :contact="endedCall.participant.name" :duration="formatCallOffset(endedCall.durationSeconds)"
-      :language="endedCall.transcript ? languageName(endedCall.transcript.targetLanguage) : ''"
-      :saving="endedCall.saving" :error="endedCall.error" :has-transcript="Boolean(endedCall.record?.hasTranscript)"
-      @retry="persistEndedCall" @close="closeEndedCall(false)" @open="closeEndedCall(true)" />
+    <VoiceCall v-if="voiceCall && callPeer && !incomingCall" :key="voiceCall.id" :call-id="voiceCall.id"
+      :participant="callPeer" :accepted="voiceCall.accepted"
+      :ending="callBusy" :error="callError" :load-token="loadCallToken" :mark-ready="markCallReady" @end="endCall" />
 
     <svg class="button-filter" aria-hidden="true">
       <defs>

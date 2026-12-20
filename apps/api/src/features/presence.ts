@@ -1,5 +1,6 @@
 import type { Database } from 'bun:sqlite'
 import { Elysia } from 'elysia'
+import type { WorkspaceEvents } from './realtime'
 
 export type Authenticate = (
   headers: Record<string, string | undefined>,
@@ -11,14 +12,20 @@ export type Presence = 'online' | 'idle' | 'dnd' | 'offline'
 // Keep the user's availability preference separate from activity in any signed-in session.
 export const visiblePresence = `
   CASE
-    WHEN users.presence = 'offline' OR NOT EXISTS (SELECT 1 FROM sessions WHERE user_id = users.id) THEN 'offline'
+    WHEN users.presence = 'offline' OR NOT EXISTS (SELECT 1 FROM connected_users WHERE user_id = users.id) THEN 'offline'
     WHEN users.presence = 'dnd' THEN 'dnd'
+    WHEN EXISTS (
+      SELECT 1 FROM voice_calls
+      WHERE (caller_id = users.id OR recipient_id = users.id)
+        AND started_at IS NOT NULL
+        AND MIN(caller_until, recipient_until) > unixepoch('subsec') * 1000
+    ) THEN 'busy'
     WHEN EXISTS (SELECT 1 FROM sessions WHERE user_id = users.id AND in_call = 1) THEN 'busy'
     ELSE users.presence
   END
 `
 
-export function presenceRoutes(db: Database, authenticate: Authenticate) {
+export function presenceRoutes(db: Database, authenticate: Authenticate, events: WorkspaceEvents) {
   const preferences = new Set(['online', 'idle', 'dnd', 'offline'])
   return new Elysia().patch('/api/presence', ({ headers, body, set }) => {
     const user = authenticate(headers, set)
@@ -49,6 +56,8 @@ export function presenceRoutes(db: Database, authenticate: Authenticate) {
         { presence: Presence; statusMessage: string }
     })
     const updated = apply()
+    events.contactsChanged(user.id)
+    events.publish('account', user.id)
     return { ...updated, status: presence === 'busy' ? 'busy' : updated.presence }
   })
 }

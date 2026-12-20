@@ -1,99 +1,72 @@
 # EchoBridge
 
-**A voice-first communication platform that removes language barriers through real-time translation.**
+EchoBridge is a Vue and Bun app for one-to-one voice calls between friends. LiveKit carries the audio. EchoBridge stores accounts, sessions, friends, call history, and saved translation logs in SQLite.
 
-EchoBridge is a responsive web prototype for one-to-one voice communication with translated subtitles. This repository currently uses temporary in-memory SQLite for local development.
+## Local development
 
-## Stack
-
-- Runtime: Bun
-- Frontend: Vue 3, TypeScript, Vite
-- Backend: Elysia
-- Development database: Bun SQLite in-memory
-- Planned production database: PostgreSQL
-- Icons: Lucide (lucide-vue-next)
-
-## Run from the repository root
-
-Install workspace dependencies once:
+Install [Bun](https://bun.sh/) and the [LiveKit server](https://docs.livekit.io/transport/self-hosting/local/). From the repository root:
 
 ```bash
-npm install
+bun install --frozen-lockfile
+cp .env.example .env
 ```
 
-Start the web app and API together:
+In one terminal, start LiveKit with its local development credentials:
 
 ```bash
-npm run dev
+livekit-server --dev
 ```
 
-- Frontend: http://localhost:5173
-- API health: http://localhost:3001/health
+In another terminal, run `bun run dev`. Open the [web app](http://localhost:5173) or check [API health](http://localhost:3001/health). To try a call, sign in as two different users in separate browsers or browser profiles, accept a friend request, then place and accept the call. Both browsers need microphone permission.
 
-Useful commands:
+Run `bun test` for the API tests or `bun run typecheck` for the frontend type check.
+
+## Build and run a release
+
+From the repository root:
 
 ```bash
-npm run dev:web
-npm run dev:api
-npm run typecheck
-npm run build
+bun install --frozen-lockfile
+bun run build
+bun run start
 ```
 
-The root npm run dev command starts both workspaces with concurrently. The API process uses Bun because Bun provides the in-memory SQLite driver used by this prototype.
+The Bun process serves the built frontend and the API on port `3001` by default. Set `HOST` and `PORT` to control the listener. Keep the repository layout and `apps/web/dist` in the release. For a separate frontend host, set `VITE_API_URL` before the build and set `WEB_ORIGIN` on the API.
 
-## Temporary database behavior
+### SQLite storage
 
-The API opens SQLite with an in-memory database. Tables exist only in the API process memory. When the API process stops or restarts, all registered users, sessions, friend relationships, friend requests, profile edits, call metadata, and saved translation logs are deleted. No local database file is created.
+Development and release use the same file-backed SQLite database at `data/echobridge.sqlite` by default. For a deployed release, mount a writable persistent directory and point `SQLITE_PATH` to it, for example `/var/lib/echobridge/echobridge.sqlite`. Use one API instance with that volume. Keep the database and its SQLite WAL files on the same volume. Startup creates missing tables and keeps existing data. The older in-memory version had no database file to migrate.
 
-The browser keeps the session token in sessionStorage. A token becomes unusable when the API process restarts because the corresponding server-side session has been cleared.
+### LiveKit
 
-## Current features
+Set these variables on the API server:
 
-- Register and log in with email and password.
-- Registration collects username, country / region, and preferred language.
-- Preferred language is suggested from the selected region and can be changed before registration.
-- Profile editing and language preference updates.
-- Change your password from My Account and optionally sign out other sessions.
-- Username-based user lookup.
-- Friend requests, accept / decline, list friends, and remove a friend.
-- Call history with a private translation log when a call captures subtitles.
-- Availability choices (Online, Idle, Do Not Disturb, and Offline) shown as colour indicators, and temporary in-call presence.
-- The hamburger button switches the sidebar between full navigation and a compact column of icons with the account avatar.
-- In My Account, select your avatar to upload and crop a photo. Select an existing photo to replace or remove it. Banner changes save automatically.
-- Light and dark themes.
-- Dashboard, contacts, friend requests, call history, profile, and settings screens.
+| Variable | Value |
+| --- | --- |
+| `LIVEKIT_URL` | Browser-reachable LiveKit WebSocket URL, for example `wss://rtc.example.com` |
+| `LIVEKIT_API_KEY` | API key from the LiveKit server or Cloud project |
+| `LIVEKIT_API_SECRET` | Matching server-side secret |
 
-## API routes
+Serve EchoBridge over HTTPS for microphone access. Use a [single-node LiveKit server](https://docs.livekit.io/transport/self-hosting/deployment/) for a self-hosted deployment without a separate datastore. Leave the LiveKit `redis` section unset and set `room.auto_create: false`. In LiveKit Cloud, disable **Automatically create rooms on participant join** in the project settings. EchoBridge creates a room limited to two users after the recipient accepts. The browser gets a short-lived room token that can publish only microphone audio. See [LiveKit room management](https://docs.livekit.io/intro/basics/rooms-participants-tracks/rooms/) and [media ports and firewall setup](https://docs.livekit.io/transport/self-hosting/ports-firewall/).
 
-- GET /health
-- POST /api/auth/register
-- POST /api/auth/login
-- PATCH /api/auth/password
-- GET /api/auth/me
-- POST /api/auth/logout
-- GET /api/profile
-- PATCH /api/profile
-- PATCH /api/presence
-- GET /api/users/:username
-- GET /api/friends
-- DELETE /api/friends/:userId
-- GET /api/friend-requests
-- POST /api/friend-requests
-- POST /api/friend-requests/:id/accept
-- DELETE /api/friend-requests/:id
-- GET /api/calls
-- POST /api/calls
-- GET /api/calls/:id/transcript
-- DELETE /api/calls/:id
+## Call behavior
 
-All routes except /health, registration, and login require a bearer session token.
+- Calls ring in the signed-in web app. The recipient can accept or decline and the caller can cancel. Unanswered invitations expire after 35 seconds.
+- Both participants can mute their microphones or turn off local speaker playback. Either participant can end the call. EchoBridge shows one shared call record in each participant's history.
+- Live speech recognition, subtitles, and translation are outside the current voice call flow. Previously stored translation logs can be opened from history.
 
-## Prototype limitations
+## Realtime workspace
 
-The voice-call screen and subtitle content use a demo. Real microphone capture, WebRTC signaling / media, incoming call delivery, live speech recognition, translation, and translated speech synthesis are not implemented yet. The Friends list refreshes presence periodically and when the browser regains focus.
+The browser opens an authenticated SSE connection to `GET /api/events` while signed in. Friend requests, availability, call invitations, and call history refresh as changes occur. A user goes offline when their last tab disconnects, with a three-second grace period for reloads. Their availability preference remains in SQLite.
 
-This prototype has no messaging, video calls, group calls, or saved audio recording. Demo translation logs are visible to the signed-in participant who saved them.
+The browser reconnects and reloads the current state if the stream drops. When deploying behind a reverse proxy, stream `/api/events` without buffering and allow its 15-second keepalive messages through.
 
-## Database migration path
+## API
 
-The development database is deliberately ephemeral. Before production, replace the Bun SQLite adapter with PostgreSQL, add migrations and durable sessions, and add stronger production security controls. Do not use this in-memory setup for real accounts or sensitive data.
+All routes except `GET /health`, registration, and login require a bearer session token.
+
+- Accounts and presence: `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`, `PATCH /api/auth/password`, `POST /api/auth/logout`, `GET|PATCH /api/profile`, `PATCH /api/presence`.
+- Friends: `GET /api/users/:username`, `GET /api/friends`, `DELETE /api/friends/:userId`, `GET|POST /api/friend-requests`, `POST /api/friend-requests/:id/accept`, `DELETE /api/friend-requests/:id`.
+- Realtime events use `GET /api/events`.
+- Live calls: `POST /api/voice-calls`, `POST /api/voice-calls/poll`, `POST /api/voice-calls/:id/accept`, `POST /api/voice-calls/:id/token`, `POST /api/voice-calls/:id/ready`, `POST /api/voice-calls/:id/end`.
+- History: `GET /api/calls`, `GET /api/calls/:id/transcript`, `DELETE /api/calls/:id`.

@@ -1,5 +1,3 @@
-import type { Caption, Speaker } from './captions'
-
 export type CallRecord = {
   id: number
   name: string
@@ -16,28 +14,18 @@ export type CallRecord = {
 }
 
 export type TranslationEntry = {
-  speaker: Speaker
+  speaker: 'friend' | 'self'
   offsetSeconds: number
   language: string
   text: string
   original?: string
-  status: Exclude<Caption['status'], 'translating'>
+  status: 'translated' | 'original' | 'unavailable'
 }
 
 export type TranslationLog = {
   sourceLanguage: string
   targetLanguage: string
   entries: TranslationEntry[]
-}
-
-export function collectCaption(log: Map<string, TranslationEntry>, caption: Caption, elapsed: number) {
-  const { speaker, sequence, status, language, text, original } = caption
-  const key = `${speaker}:${sequence}`
-  const previous = log.get(key)
-  if (!previous && log.size >= 1000) return
-  log.set(key, { speaker, language, text, original,
-    offsetSeconds: previous?.offsetSeconds ?? elapsed,
-    status: status === 'translating' ? 'unavailable' : status })
 }
 
 export function formatCallOffset(seconds: number) {
