@@ -1,7 +1,6 @@
 <script lang="ts">
 export type SetupStatus = {
   required: boolean
-  database: 'sqlite'
   localAvailable: boolean
   localDownload: boolean
   geminiAvailable: boolean
@@ -18,9 +17,10 @@ export type SetupInput = {
 </script>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { ArrowRight, AudioLines, CheckCircle2, Database, Globe2, Server } from 'lucide-vue-next'
+import { computed, nextTick, ref, watch } from 'vue'
+import { ArrowLeft, ArrowRight, AudioLines } from 'lucide-vue-next'
 import ThemeToggle from '../../components/ThemeToggle.vue'
+import CustomSelect from '../../CustomSelect.vue'
 
 const props = defineProps<{
   theme: 'light' | 'dark'
@@ -30,8 +30,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ retry: []; 'toggle-theme': [] }>()
 
-const isLoopback = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
-const canRunLocally = computed(() => isLoopback && Boolean(props.status?.localAvailable))
+const canRunLocally = computed(() => window.isSecureContext && Boolean(props.status?.localAvailable))
 const mode = ref<'local' | 'remote'>('remote')
 const code = ref('')
 const url = ref('')
@@ -41,10 +40,34 @@ const geminiApiKey = ref('')
 const geminiOnly = computed(() => props.status?.required === false)
 const saving = ref(false)
 const error = ref('')
+const steps = computed(() => [
+  ...(geminiOnly.value ? [] : [{ id: 'livekit', title: 'LiveKit server' }]),
+  ...(props.status?.geminiAvailable ? [] : [{ id: 'gemini', title: 'Gemini API' }]),
+  { id: 'confirm', title: 'Confirm setup' },
+])
+const liveKitModes = [
+  { value: 'local', label: 'Run on this computer' },
+  { value: 'remote', label: 'Connect to an existing server' },
+]
+const stepIndex = ref(0)
+const currentStep = computed(() => steps.value[stepIndex.value]!)
+const lastStep = computed(() => stepIndex.value === steps.value.length - 1)
+const stepHeading = ref<HTMLHeadingElement>()
+
 watch(canRunLocally, (local) => { mode.value = local ? 'local' : 'remote' }, { immediate: true })
+
+function goToStep(index: number) {
+  error.value = ''
+  stepIndex.value = index
+  void nextTick(() => stepHeading.value?.focus())
+}
 
 async function submit() {
   if (saving.value) return
+  if (!lastStep.value) {
+    goToStep(stepIndex.value + 1)
+    return
+  }
   saving.value = true
   error.value = ''
   try {
@@ -83,63 +106,61 @@ async function submit() {
         </template>
         <p v-else-if="!status" class="setup-helper" role="status">Checking the EchoBridge server…</p>
         <form v-else class="auth-form setup-form" :aria-busy="saving" @submit.prevent="submit">
-          <div v-if="!geminiOnly" class="setup-database">
-            <Database :size="18" aria-hidden="true" />
-            <strong>SQLite database</strong>
-            <span><CheckCircle2 :size="15" aria-hidden="true" /> Ready</span>
-          </div>
+          <p class="setup-progress">Step {{ stepIndex + 1 }} of {{ steps.length }}</p>
+          <h3 ref="stepHeading" class="setup-step-heading" tabindex="-1">{{ currentStep.title }}</h3>
 
-          <fieldset v-if="!geminiOnly" class="setup-modes" :disabled="saving">
-            <legend>LiveKit server</legend>
-            <label v-if="canRunLocally" class="setup-option" :class="{ 'setup-option-selected': mode === 'local' }">
-              <input v-model="mode" name="livekit-mode" type="radio" value="local" />
-              <Server :size="18" aria-hidden="true" />
-              <span>
-                <strong>Run on this computer</strong>
-                <small>{{ status.localDownload ? 'Install and start LiveKit with EchoBridge.' : 'Start the installed LiveKit server with EchoBridge.' }}</small>
-              </span>
-            </label>
-            <label class="setup-option" :class="{ 'setup-option-selected': mode === 'remote' }">
-              <input v-model="mode" name="livekit-mode" type="radio" value="remote" />
-              <Globe2 :size="18" aria-hidden="true" />
-              <span><strong>Connect to a LiveKit server</strong><small>Use LiveKit Cloud or a server you already run.</small></span>
-            </label>
-          </fieldset>
-
-          <template v-if="!geminiOnly && mode === 'remote'">
-            <label class="field-label">LiveKit WebSocket URL
-              <input v-model="url" class="text-input" type="url" placeholder="wss://rtc.example.com" maxlength="2048" :disabled="saving" required />
-            </label>
-            <div class="auth-field-grid">
-              <label class="field-label">API key
-                <input v-model="apiKey" class="text-input" autocomplete="off" maxlength="256" :disabled="saving" required />
-              </label>
-              <label class="field-label">API secret
-                <input v-model="apiSecret" class="text-input" type="password" autocomplete="new-password" maxlength="512" :disabled="saving" required />
-              </label>
+          <section v-if="currentStep.id === 'livekit'" class="setup-step">
+            <div v-if="canRunLocally" class="field-label">
+              <span id="livekit-connection-label">Connection</span>
+              <CustomSelect :model-value="mode" :options="liveKitModes" labelled-by="livekit-connection-label"
+                @update:model-value="mode = $event === 'local' ? 'local' : 'remote'" />
             </div>
-          </template>
+            <p v-if="mode === 'local'" class="setup-helper">
+              {{ status.localDownload ? 'EchoBridge will install and start LiveKit on this server.' : 'EchoBridge will start LiveKit on this server.' }}
+            </p>
+            <template v-else>
+              <label class="field-label">LiveKit WebSocket URL
+                <input v-model="url" class="text-input" type="url" placeholder="wss://rtc.example.com" maxlength="2048" required />
+              </label>
+              <div class="auth-field-grid">
+                <label class="field-label">API key
+                  <input v-model="apiKey" class="text-input" autocomplete="off" maxlength="256" required />
+                </label>
+                <label class="field-label">API secret
+                  <input v-model="apiSecret" class="text-input" type="password" autocomplete="new-password" maxlength="512" required />
+                </label>
+              </div>
+            </template>
+          </section>
 
-          <template v-if="!status.geminiAvailable">
+          <section v-else-if="currentStep.id === 'gemini'" class="setup-step">
             <label class="field-label">Gemini API key{{ geminiOnly ? '' : ' (optional)' }}
               <input v-model="geminiApiKey" class="text-input" type="password" autocomplete="new-password"
-                maxlength="512" aria-describedby="gemini-key-help" :disabled="saving" :required="geminiOnly" />
+                maxlength="512" aria-describedby="gemini-key-help" :required="geminiOnly" />
             </label>
             <p id="gemini-key-help" class="setup-helper">
               Enables transcription and translation in Gemini 4 Live.
               <a href="https://aistudio.google.com/api-keys" target="_blank" rel="noopener">Get a key in Google AI Studio</a>
             </p>
-          </template>
+          </section>
 
-          <label class="field-label">Setup code
-            <input v-model="code" class="text-input" type="password" autocomplete="off" aria-describedby="setup-code-help" :disabled="saving" required />
-          </label>
-          <p id="setup-code-help" class="setup-helper">Copy the code printed in the terminal where EchoBridge is running.</p>
-          <p v-if="error" class="setup-error" role="alert">{{ error }}</p>
-          <button class="button button-primary button-full auth-submit effect-fill" type="submit" :disabled="saving">
-            {{ saving ? 'Checking connections…' : geminiOnly ? 'Save Gemini key' : 'Connect and finish setup' }}
-            <ArrowRight :size="17" aria-hidden="true" />
-          </button>
+          <section v-else class="setup-step">
+            <label class="field-label">Setup code
+              <input v-model="code" class="text-input" type="password" autocomplete="off" aria-describedby="setup-code-help" :disabled="saving" required />
+            </label>
+            <p id="setup-code-help" class="setup-helper">Copy the code printed in the terminal where EchoBridge is running.</p>
+            <p v-if="error" class="setup-error" role="alert">{{ error }}</p>
+          </section>
+
+          <div class="setup-actions">
+            <button v-if="stepIndex > 0" class="button button-quiet" type="button" :disabled="saving" @click="goToStep(stepIndex - 1)">
+              <ArrowLeft :size="16" aria-hidden="true" /> Previous
+            </button>
+            <button class="button button-primary setup-next effect-fill" type="submit" :disabled="saving">
+              {{ saving ? 'Checking connections…' : lastStep ? (geminiOnly ? 'Save Gemini key' : 'Finish setup') : 'Next' }}
+              <ArrowRight :size="17" aria-hidden="true" />
+            </button>
+          </div>
         </form>
       </div>
     </section>
@@ -149,34 +170,14 @@ async function submit() {
 <style scoped>
 .setup-brand .auth-brand-copy { margin-block: auto; }
 .setup-form { margin-top: 20px; }
-.setup-database, .setup-option {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 11px 13px;
-  border: 1px solid var(--ui-border);
-  border-radius: 11px;
-  background: var(--ui-surface);
-  color: var(--ui-text);
-  font-size: 13px;
-}
-.setup-database > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  margin-left: auto;
-  color: #087458;
-}
-.theme-dark .setup-database > span { color: #80d8b7; }
-.setup-modes { display: grid; gap: 8px; min-width: 0; border: 0; padding: 0; margin: 14px 0 2px; }
-.setup-modes legend { padding: 0 0 8px; color: var(--ui-secondary); font-size: 12px; font-weight: 700; }
-.setup-option { cursor: pointer; }
-.setup-option-selected { border-color: #7668ea; background: var(--ui-hover); }
-.setup-option input { accent-color: #6558e8; }
-.setup-option span { display: grid; gap: 3px; }
-.setup-option small, .setup-helper { color: var(--ui-secondary); font-size: 12px; line-height: 1.45; }
-.setup-helper { margin: 0 0 6px; }
+.setup-progress { margin: 0; color: var(--ui-secondary); font-size: 12px; font-weight: 700; }
+.setup-step-heading { margin: 4px 0 6px; color: var(--ui-text); font: 800 19px/1.3 Manrope, sans-serif; }
+.setup-step { min-width: 0; }
+.setup-helper { margin: 0 0 6px; color: var(--ui-secondary); font-size: 12px; line-height: 1.45; }
 .setup-error { color: var(--ui-danger); font-size: 13px; line-height: 1.5; }
+.setup-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 16px; }
+.setup-actions .button { min-height: 44px; }
+.setup-next { min-width: 110px; margin-left: auto; }
 @media (max-width: 820px) {
   .setup-screen {
     grid-template-rows: auto 1fr;
@@ -189,6 +190,7 @@ async function submit() {
   .setup-screen .auth-form-panel {
     height: auto;
     overflow: visible;
+    align-content: start;
     place-items: start center;
     padding-top: 62px;
   }

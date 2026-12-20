@@ -664,8 +664,12 @@ function leaveCallOnPageHide() {
   }
 }
 
-function loadCallToken(id: string) {
-  return voiceRequest<{ url: string; token: string }>(`/${id}/token`)
+async function loadCallToken(id: string) {
+  const result = await voiceRequest<{ url: string; token: string; signalProxy?: string }>(`/${id}/token`)
+  if (!result.signalProxy) return result
+  const signal = new URL(API_URL + result.signalProxy, window.location.href)
+  signal.protocol = signal.protocol === 'https:' ? 'wss:' : 'ws:'
+  return { url: signal.href, token: result.token }
 }
 
 async function markCallReady(id: string) {

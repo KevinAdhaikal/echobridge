@@ -12,9 +12,9 @@ bun run build
 bun run start
 ```
 
-Open `http://localhost:3001` and enter the setup code printed by the EchoBridge API. SQLite is initialized automatically.
+Open `https://localhost:3001` after trusting the local certificate authority described below. Follow the setup steps and enter the code printed by the EchoBridge API on the final step. SQLite is initialized automatically.
 
-- **Run on this computer** starts LiveKit alongside EchoBridge. On Linux x64 and ARM64, EchoBridge can download and verify the official server if it is missing. Local setup uses ports `7880`, `7881`, and `7882`. Choose this option when opening EchoBridge from the same computer.
+- **Run on this computer** starts LiveKit alongside EchoBridge on the server. On Linux x64 and ARM64, EchoBridge can download and verify the official server if it is missing. The browser connects to its signaling through the EchoBridge address.
 - **Connect to a LiveKit server** uses your LiveKit Cloud project or a server you already run. Enter its WebSocket URL, API key, and secret. EchoBridge checks the credentials before saving them.
 
 Setup settings are stored in SQLite and reused on restart. After completing setup, create an account or sign in. When running a managed local server, EchoBridge starts and stops LiveKit with the API process.
@@ -37,6 +37,14 @@ bun run start
 
 The Bun process serves the built frontend and the API on port `3001` by default. Set `HOST` and `PORT` to control the listener. Keep the repository layout and `apps/web/dist` in the release. For a separate frontend host, set `VITE_API_URL` before the build and set `WEB_ORIGIN` on the API.
 
+### HTTPS
+
+`bun run start` serves HTTPS on port `3001`. EchoBridge uses OpenSSL to create a local CA and a server certificate for localhost and the server's interface addresses. On Fedora, install `openssl` if the command is missing. Set `HTTPS_HOST` to the hostname or public IP that users enter if that address is not on a local interface.
+
+For a browser on another device, copy the public `data/tls/echobridge-ca.crt` file from the server and import it as a trusted CA for websites. In Firefox, open **Settings → Privacy & Security → Certificates → View Certificates → Authorities → Import**. EchoBridge prints the exact path on startup when using a custom `SQLITE_PATH`. Keep both private keys on the server. The same CA is reused on restart.
+
+To use an existing TLS certificate, set both `HTTPS_CERT_FILE` and `HTTPS_KEY_FILE`. When an existing reverse proxy serves HTTPS, set `HTTPS=off` on EchoBridge and have the proxy forward WebSocket upgrades for `/livekit/` and `/api/voice-calls/:id/captions`.
+
 ### SQLite storage
 
 Development and release use the same file-backed SQLite database at `data/echobridge.sqlite` by default. For a deployed release, mount a writable persistent directory and point `SQLITE_PATH` to it, for example `/var/lib/echobridge/echobridge.sqlite`. Use one API instance with that volume. Keep the database and its SQLite WAL files on the same volume. Startup creates missing tables and keeps existing data. The older in-memory version had no database file to migrate.
@@ -52,6 +60,8 @@ Use the browser setup for new installations. A deployment with all three environ
 | `LIVEKIT_API_SECRET` | Matching server-side secret |
 
 Serve EchoBridge over HTTPS for microphone access. Use a [single-node LiveKit server](https://docs.livekit.io/transport/self-hosting/deployment/) for a self-hosted deployment without a separate datastore. Leave the LiveKit `redis` section unset and set `room.auto_create: false`. In LiveKit Cloud, disable **Automatically create rooms on participant join** in the project settings. EchoBridge creates a room limited to two users after the recipient accepts. The browser gets a short-lived room token that can publish only microphone audio. See [LiveKit room management](https://docs.livekit.io/intro/basics/rooms-participants-tracks/rooms/) and [media ports and firewall setup](https://docs.livekit.io/transport/self-hosting/ports-firewall/).
+
+Managed LiveKit keeps port `7880` on loopback. Browsers use the secure EchoBridge connection for signaling and reach LiveKit directly on TCP `7881` and UDP `7882` for media. Allow those media ports on the server firewall. Set `LIVEKIT_USE_EXTERNAL_IP=true` if a managed LiveKit server needs to advertise an external IP behind NAT.
 
 ## Call behavior
 

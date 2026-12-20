@@ -12,6 +12,8 @@ import { voiceCalls, voiceCallSchema } from './features/voice-calls'
 import { workspaceEvents } from './features/realtime'
 import { liveKitSetup, setupSchema } from './features/livekit-setup'
 import { liveCaptionRoutes } from './features/live-captions'
+import { configureHttps } from './features/https'
+import { liveKitSignalRoutes } from './features/livekit-signal'
 
 type UserRow = {
   id: number
@@ -162,6 +164,7 @@ export const app = new Elysia()
   .use(callRoutes(db, requireUser, events))
   .use(setup.routes)
   .use(voice.routes)
+  .use(liveKitSignalRoutes(() => setup.connection()?.url))
   .use(liveCaptionRoutes(db, setup.geminiKey))
   .use(events.routes(requireUser, voice.renewCall))
   .get('/health', () => ({
@@ -424,11 +427,15 @@ if (import.meta.main) {
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     process.once(signal, () => { void setup.stop().finally(() => process.exit(signal === 'SIGINT' ? 130 : 143)) })
   }
+  const https = configureHttps(dirname(databasePath))
   await setup.start().catch((error: Error) => console.error(error.message))
-  app.listen({ port, hostname: Bun.env.HOST ?? '0.0.0.0' })
+  app.listen({ port, hostname: Bun.env.HOST ?? '0.0.0.0', tls: https?.tls })
   await voice.expire()
   setInterval(() => void voice.expire(), 10_000).unref()
-  console.log(`EchoBridge API is running at http://localhost:${app.server?.port}`)
+  const publicHost = https?.publicHost ?? 'localhost'
+  const browserHost = publicHost.includes(':') ? `[${publicHost}]` : publicHost
+  console.log(`EchoBridge API is running at ${https ? 'https' : 'http'}://${browserHost}:${app.server?.port}`)
+  if (https?.caCert) console.log(`Trust this certificate authority on client devices: ${https.caCert}`)
   console.log(`SQLite database: ${databasePath}`)
   const setupCode = setup.code()
   if (setupCode) console.log(`EchoBridge setup code: ${setupCode}`)

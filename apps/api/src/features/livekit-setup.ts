@@ -114,7 +114,7 @@ export function liveKitSetup(db: Database, dataDirectory?: string) {
         PATH: Bun.env.PATH,
         LIVEKIT_CONFIG: JSON.stringify({
           port: 7880,
-          rtc: { tcp_port: 7881, udp_port: 7882 },
+          rtc: { tcp_port: 7881, udp_port: 7882, use_external_ip: Bun.env.LIVEKIT_USE_EXTERNAL_IP === 'true' },
           room: { auto_create: false },
           keys: { [config.api_key]: config.secret },
         }),

@@ -2,6 +2,7 @@ import type { Database } from 'bun:sqlite'
 import { Elysia } from 'elysia'
 import { AccessToken, TrackSource } from 'livekit-server-sdk'
 import type { LiveKitConnection } from './livekit-setup'
+import { localSignalTarget, signalPath } from './livekit-signal'
 import type { Authenticate } from './presence'
 import type { WorkspaceEvents } from './realtime'
 
@@ -238,7 +239,7 @@ export function voiceCalls(
           return { error: 'This call has ended.' }
         }
         set.headers['Cache-Control'] = 'no-store'
-        return { url: connection.url, token: jwt }
+        return { url: connection.url, token: jwt, signalProxy: localSignalTarget(connection.url) ? signalPath : undefined }
       } catch (error) {
         console.error('Could not open LiveKit room', call.id, error instanceof Error ? error.message : error)
         set.status = 502
