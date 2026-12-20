@@ -1,6 +1,7 @@
 import type { Database } from 'bun:sqlite'
 import { Elysia } from 'elysia'
-import { AccessToken, RoomServiceClient, TrackSource } from 'livekit-server-sdk'
+import { AccessToken, TrackSource } from 'livekit-server-sdk'
+import type { LiveKitConnection } from './livekit-setup'
 import type { Authenticate } from './presence'
 import type { WorkspaceEvents } from './realtime'
 
@@ -41,14 +42,12 @@ const ringTime = 35_000
 const heartbeatTime = 45_000
 const connectTime = 75_000
 
-export function voiceCalls(db: Database, authenticate: Authenticate, events: WorkspaceEvents) {
-  const url = Bun.env.LIVEKIT_URL
-  const apiKey = Bun.env.LIVEKIT_API_KEY
-  const secret = Bun.env.LIVEKIT_API_SECRET
-  const livekit = url && apiKey && secret && /^wss?:\/\//.test(url)
-    ? new RoomServiceClient(url.replace(/^ws/, 'http'), apiKey, secret, { requestTimeout: 10 })
-    : null
-
+export function voiceCalls(
+  db: Database,
+  authenticate: Authenticate,
+  events: WorkspaceEvents,
+  liveKit: () => LiveKitConnection | null,
+) {
   const byId = db.query<VoiceCall, [string]>('SELECT * FROM voice_calls WHERE id = ?')
   const forUser = db.query<VoiceCall, [number]>(
     'SELECT * FROM voice_calls WHERE caller_id = ?1 OR recipient_id = ?1',
@@ -94,7 +93,7 @@ export function voiceCalls(db: Database, authenticate: Authenticate, events: Wor
 
   async function closeRoom(id: string) {
     try {
-      await livekit?.deleteRoom(id)
+      await liveKit()?.rooms.deleteRoom(id)
     } catch (error) {
       if (error && typeof error === 'object' && 'code' in error && error.code === 'not_found') return
       console.warn('Could not close LiveKit room', id, error instanceof Error ? error.message : error)
@@ -170,7 +169,7 @@ export function voiceCalls(db: Database, authenticate: Authenticate, events: Wor
     .post('', ({ headers, body, set }) => {
       const user = authenticate(headers, set)
       if (!user) return { error: 'Authentication required.' }
-      if (!livekit) {
+      if (!liveKit()) {
         set.status = 503
         return { error: 'Voice calling is unavailable. Configure LiveKit on the server.' }
       }
@@ -214,13 +213,14 @@ export function voiceCalls(db: Database, authenticate: Authenticate, events: Wor
         set.status = 404
         return { error: 'This call is unavailable.' }
       }
-      if (!livekit || !url) {
+      const connection = liveKit()
+      if (!connection) {
         set.status = 503
         return { error: 'Voice calling is unavailable.' }
       }
       try {
-        await livekit.createRoom({ name: call.id, maxParticipants: 2, emptyTimeout: 90, departureTimeout: 15 })
-        const token = new AccessToken(apiKey, secret, { identity: String(user.id), ttl: '45s' })
+        await connection.rooms.createRoom({ name: call.id, maxParticipants: 2, emptyTimeout: 90, departureTimeout: 15 })
+        const token = new AccessToken(connection.api_key, connection.secret, { identity: String(user.id), ttl: '45s' })
         token.addGrant({
           room: call.id,
           roomJoin: true,
@@ -238,7 +238,7 @@ export function voiceCalls(db: Database, authenticate: Authenticate, events: Wor
           return { error: 'This call has ended.' }
         }
         set.headers['Cache-Control'] = 'no-store'
-        return { url, token: jwt }
+        return { url: connection.url, token: jwt }
       } catch (error) {
         console.error('Could not open LiveKit room', call.id, error instanceof Error ? error.message : error)
         set.status = 502

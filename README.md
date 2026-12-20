@@ -2,24 +2,26 @@
 
 EchoBridge is a Vue and Bun app for one-to-one voice calls between friends. LiveKit carries the audio. EchoBridge stores accounts, sessions, friends, call history, and saved translation logs in SQLite.
 
-## Local development
+## Set up a new installation
 
-Install [Bun](https://bun.sh/) and the [LiveKit server](https://docs.livekit.io/transport/self-hosting/local/). From the repository root:
+Install [Bun](https://bun.sh/) and run these commands from the repository root:
 
 ```bash
 bun install --frozen-lockfile
-cp .env.example .env
+bun run build
+bun run start
 ```
 
-In one terminal, start LiveKit with its local development credentials:
+Open `http://localhost:3001` and enter the setup code printed by the EchoBridge API. SQLite is initialized automatically.
 
-```bash
-livekit-server --dev
-```
+- **Run on this computer** starts LiveKit alongside EchoBridge. On Linux x64 and ARM64, EchoBridge can download and verify the official server if it is missing. Local setup uses ports `7880`, `7881`, and `7882`. Choose this option when opening EchoBridge from the same computer.
+- **Connect to a LiveKit server** uses your LiveKit Cloud project or a server you already run. Enter its WebSocket URL, API key, and secret. EchoBridge checks the credentials before saving them.
 
-In another terminal, run `bun run dev`. Open the [web app](http://localhost:5173) or check [API health](http://localhost:3001/health). To try a call, sign in as two different users in separate browsers or browser profiles, accept a friend request, then place and accept the call. Both browsers need microphone permission.
+Setup settings are stored in SQLite and reused on restart. After completing setup, create an account or sign in. When running a managed local server, EchoBridge starts and stops LiveKit with the API process.
 
-Run `bun test` for the API tests or `bun run typecheck` for the frontend type check.
+## Local development
+
+Run `bun run dev` to start Vite and the API together. Open `http://localhost:5173` and complete the same setup if needed. Run `bun test` for the API tests or `bun run typecheck` for the frontend type check.
 
 ## Build and run a release
 
@@ -39,7 +41,7 @@ Development and release use the same file-backed SQLite database at `data/echobr
 
 ### LiveKit
 
-Set these variables on the API server:
+Use the browser setup for new installations. A deployment with all three environment variables already configured can continue using them:
 
 | Variable | Value |
 | --- | --- |
@@ -63,10 +65,11 @@ The browser reconnects and reloads the current state if the stream drops. When d
 
 ## API
 
-All routes except `GET /health`, registration, and login require a bearer session token.
+Workspace routes require a bearer session token. The health check, installation routes, registration, and login are available before signing in.
 
 - Accounts and presence: `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`, `PATCH /api/auth/password`, `POST /api/auth/logout`, `GET|PATCH /api/profile`, `PATCH /api/presence`.
 - Friends: `GET /api/users/:username`, `GET /api/friends`, `DELETE /api/friends/:userId`, `GET|POST /api/friend-requests`, `POST /api/friend-requests/:id/accept`, `DELETE /api/friend-requests/:id`.
+- Installation status uses `GET /api/setup`. Completing setup uses `POST /api/setup` with the one-time setup code.
 - Realtime events use `GET /api/events`.
 - Live calls: `POST /api/voice-calls`, `POST /api/voice-calls/poll`, `POST /api/voice-calls/:id/accept`, `POST /api/voice-calls/:id/token`, `POST /api/voice-calls/:id/ready`, `POST /api/voice-calls/:id/end`.
 - History: `GET /api/calls`, `GET /api/calls/:id/transcript`, `DELETE /api/calls/:id`.

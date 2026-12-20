@@ -2,6 +2,7 @@
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
 import CustomSelect from './CustomSelect.vue'
 import ThemeToggle from './components/ThemeToggle.vue'
+import type { SetupInput, SetupStatus } from './features/setup/SetupPage.vue'
 import ProfileSettings from './features/profile/ProfileSettings.vue'
 import { editableProfile, initialsFor } from './features/profile/profile'
 import type { LanguageOption, PasswordChange, Profile, ProfileImage, ProfileResponse } from './features/profile/profile'
@@ -75,6 +76,7 @@ type VoiceCallResponse = {
   peer: ContactResponse
 }
 
+const SetupPage = defineAsyncComponent(() => import('./features/setup/SetupPage.vue'))
 const VoiceCall = defineAsyncComponent(() => import('./features/calls/VoiceCall.vue'))
 
 const languages: LanguageOption[] = [
@@ -155,6 +157,8 @@ const incomingCall = computed(() => voiceCall.value?.direction === 'incoming' &&
 const API_URL = import.meta.env.VITE_API_URL || ''
 const isAuthenticated = ref(false)
 const authReady = ref(false)
+const setupStatus = ref<SetupStatus | null>(null)
+const setupError = ref('')
 const authMode = ref<'login' | 'register'>('register')
 const authBusy = ref(false)
 const authError = ref('')
@@ -455,16 +459,15 @@ function updateSidebarLayout(event: MediaQueryListEvent) {
   sidebarCollapsed.value = event.matches
 }
 
-onMounted(async () => {
-  narrowWorkspace.addEventListener('change', updateSidebarLayout)
-  window.addEventListener('focus', refreshWithoutStream)
-  window.addEventListener('pageshow', startWorkspaceStream)
-  window.addEventListener('pagehide', leaveCallOnPageHide)
-  voiceTimer = window.setInterval(() => {
-    if (!streamReady || voiceRefreshFailed) void pollVoiceCall()
-  }, 1500)
-  fallbackTimer = window.setInterval(refreshWithoutStream, 15_000)
-  sweetAlertAvailable.value = Boolean(window.Swal)
+async function loadInstallation() {
+  setupError.value = ''
+  try {
+    setupStatus.value = await apiRequest<SetupStatus>('/api/setup', { signal: AbortSignal.timeout(10_000) })
+  } catch {
+    setupError.value = 'Could not reach the EchoBridge API. Check that the server is running and try again.'
+    return
+  }
+  if (setupStatus.value.required) return
   const token = sessionStorage.getItem('echobridge-token')
   if (!token) {
     authReady.value = true
@@ -479,6 +482,24 @@ onMounted(async () => {
   } finally {
     authReady.value = true
   }
+}
+
+async function completeInstallation(input: SetupInput) {
+  await apiRequest('/api/setup', { method: 'POST', body: JSON.stringify(input) })
+  await loadInstallation()
+}
+
+onMounted(() => {
+  narrowWorkspace.addEventListener('change', updateSidebarLayout)
+  window.addEventListener('focus', refreshWithoutStream)
+  window.addEventListener('pageshow', startWorkspaceStream)
+  window.addEventListener('pagehide', leaveCallOnPageHide)
+  voiceTimer = window.setInterval(() => {
+    if (!streamReady || voiceRefreshFailed) void pollVoiceCall()
+  }, 1500)
+  fallbackTimer = window.setInterval(refreshWithoutStream, 15_000)
+  sweetAlertAvailable.value = Boolean(window.Swal)
+  void loadInstallation()
 })
 onBeforeUnmount(() => {
   narrowWorkspace.removeEventListener('change', updateSidebarLayout)
@@ -813,7 +834,9 @@ function cancelProfileChanges() {
 </script>
 
 <template>
-  <div v-if="authReady && isAuthenticated" :class="['app-shell', { 'sidebar-collapsed': sidebarCollapsed, 'theme-dark': theme === 'dark' }]">
+  <SetupPage v-if="setupStatus?.required || setupError" :theme="theme" :status="setupStatus"
+    :status-error="setupError" :complete="completeInstallation" @retry="loadInstallation" @toggle-theme="toggleTheme" />
+  <div v-else-if="authReady && isAuthenticated" :class="['app-shell', { 'sidebar-collapsed': sidebarCollapsed, 'theme-dark': theme === 'dark' }]">
     <WorkspaceSidebar :collapsed="sidebarCollapsed" :page="activePage" :account="sidebarAccount"
       :save-presence="savePresence" @toggle="sidebarCollapsed = !sidebarCollapsed" @navigate="go" @signout="confirmSignOut" />
 

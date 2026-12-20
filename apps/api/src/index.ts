@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite'
-import { mkdirSync } from 'node:fs'
+import { chmodSync, closeSync, mkdirSync, openSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'
 import { cors } from '@elysiajs/cors'
@@ -10,6 +10,7 @@ import { presenceRoutes, visiblePresence } from './features/presence'
 import type { Presence } from './features/presence'
 import { voiceCalls, voiceCallSchema } from './features/voice-calls'
 import { workspaceEvents } from './features/realtime'
+import { liveKitSetup, setupSchema } from './features/livekit-setup'
 
 type UserRow = {
   id: number
@@ -36,7 +37,17 @@ const webOrigin = Bun.env.WEB_ORIGIN ?? 'http://localhost:5173'
 const databasePath = import.meta.main
   ? resolve(Bun.env.SQLITE_PATH ?? fileURLToPath(new URL('../../../data/echobridge.sqlite', import.meta.url)))
   : ':memory:'
-if (databasePath !== ':memory:') mkdirSync(dirname(databasePath), { recursive: true })
+if (databasePath !== ':memory:') {
+  mkdirSync(dirname(databasePath), { recursive: true, mode: 0o700 })
+  closeSync(openSync(databasePath, 'a', 0o600))
+  for (const path of [databasePath, databasePath + '-wal', databasePath + '-shm']) {
+    try {
+      chmodSync(path, 0o600)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+  }
+}
 const db = new Database(databasePath)
 db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;')
 db.transaction(() => db.exec(`
@@ -76,6 +87,7 @@ db.transaction(() => db.exec(`
 
   ${callSchema}
   ${voiceCallSchema}
+  ${setupSchema}
 `)).immediate()
 
 const publicUser = (row: UserRow) => ({
@@ -127,7 +139,8 @@ function requireUser(headers: Record<string, string | undefined>, set: { status?
 }
 
 const events = workspaceEvents(db)
-const voice = voiceCalls(db, requireUser, events)
+const setup = liveKitSetup(db, import.meta.main ? dirname(databasePath) : undefined)
+const voice = voiceCalls(db, requireUser, events, setup.connection)
 
 function sessionsRevoked(userId: number) {
   events.disconnectRevoked(userId)
@@ -146,6 +159,7 @@ export const app = new Elysia()
   .use(passwordRoutes(db, requireUser, sessionsRevoked))
   .use(presenceRoutes(db, requireUser, events))
   .use(callRoutes(db, requireUser, events))
+  .use(setup.routes)
   .use(voice.routes)
   .use(events.routes(requireUser, voice.renewCall))
   .get('/health', () => ({
@@ -403,9 +417,15 @@ if (import.meta.main) {
   } else if (Bun.env.NODE_ENV === 'production') {
     throw new Error('Build the web app with bun run build before starting the release.')
   }
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+    process.once(signal, () => { void setup.stop().finally(() => process.exit(signal === 'SIGINT' ? 130 : 143)) })
+  }
+  await setup.start().catch((error: Error) => console.error(error.message))
   app.listen({ port, hostname: Bun.env.HOST ?? '0.0.0.0' })
   await voice.expire()
   setInterval(() => void voice.expire(), 10_000).unref()
   console.log(`EchoBridge API is running at http://localhost:${app.server?.port}`)
   console.log(`SQLite database: ${databasePath}`)
+  const setupCode = setup.code()
+  if (setupCode) console.log(`EchoBridge setup code: ${setupCode}`)
 }
