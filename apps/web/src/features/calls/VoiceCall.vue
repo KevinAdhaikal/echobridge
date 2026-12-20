@@ -40,6 +40,7 @@ let room: Room | undefined
 let microphone: LocalAudioTrack | undefined
 let connectedAt: number | undefined
 let timer: number | undefined
+let dialogObserver: ResizeObserver | undefined
 
 const connected = computed(() =>
   subscribedAudio.size > 0 && (roomState.value === ConnectionState.Connected ||
@@ -170,6 +171,20 @@ function updateElapsed() {
   if (connectedAt !== undefined) elapsed.value = Math.max(0, Math.floor((Date.now() - connectedAt) / 1000))
 }
 
+function centerDialog() {
+  const panel = dialog.value
+  const viewport = window.visualViewport
+  if (!panel || !viewport) return
+
+  // Follow the visible area when zoomed, but allow panning across an oversized dialog.
+  const layout = document.documentElement
+  const x = viewport.width >= panel.offsetWidth
+    ? viewport.offsetLeft + (viewport.width - layout.clientWidth) / 2 : 0
+  const y = viewport.height >= panel.offsetHeight
+    ? viewport.offsetTop + (viewport.height - layout.clientHeight) / 2 : 0
+  panel.style.translate = `${x}px ${y}px`
+}
+
 watch(() => props.accepted, (accepted) => { if (accepted) void connect() })
 watch(captions, () => {
   void nextTick(() => {
@@ -183,11 +198,20 @@ watch(connected, (hasAudio) => {
 })
 onMounted(() => {
   dialog.value?.showModal()
+  if (dialog.value && window.visualViewport) {
+    dialogObserver = new ResizeObserver(centerDialog)
+    dialogObserver.observe(dialog.value)
+    window.visualViewport.addEventListener('resize', centerDialog)
+    window.visualViewport.addEventListener('scroll', centerDialog)
+  }
   timer = window.setInterval(updateElapsed, 1000)
   document.addEventListener('visibilitychange', updateElapsed)
   if (props.accepted) void connect()
 })
 onBeforeUnmount(() => {
+  dialogObserver?.disconnect()
+  window.visualViewport?.removeEventListener('resize', centerDialog)
+  window.visualViewport?.removeEventListener('scroll', centerDialog)
   window.clearInterval(timer)
   document.removeEventListener('visibilitychange', updateElapsed)
   stopMedia()
