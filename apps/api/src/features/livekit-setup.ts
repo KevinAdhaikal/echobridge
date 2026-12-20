@@ -109,7 +109,7 @@ export function liveKitSetup(db: Database, dataDirectory?: string) {
 
   function launchLocal(binary: string, config: LiveKitSettings) {
     return Bun.spawn([binary, '--bind', '127.0.0.1'], {
-      stdin: 'ignore', stdout: 'inherit', stderr: 'inherit',
+      stdin: 'ignore', stdout: 'ignore', stderr: 'ignore',
       env: {
         PATH: Bun.env.PATH,
         LIVEKIT_CONFIG: JSON.stringify({
