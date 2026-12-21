@@ -1,95 +1,89 @@
 # EchoBridge
 
-**A voice-first communication platform that removes language barriers through real-time translation.**
+EchoBridge is a Vue and Bun app for one-to-one voice calls between friends. LiveKit carries the audio. EchoBridge stores accounts, sessions, friends, call history, and saved translation logs in SQLite.
 
-EchoBridge is a responsive web prototype for one-to-one voice communication with translated subtitles. This repository currently uses temporary in-memory SQLite for local development.
+## Set up a new installation
 
-## Stack
-
-- Runtime: Bun
-- Frontend: Vue 3, TypeScript, Vite
-- Backend: Elysia
-- Development database: Bun SQLite in-memory
-- Planned production database: PostgreSQL
-- Icons: Lucide (lucide-vue-next)
-
-## Run from the repository root
-
-Install workspace dependencies once:
+Install [Bun](https://bun.sh/) and run these commands from the repository root:
 
 ```bash
-npm install
+bun install --frozen-lockfile
+bun run build
+bun run start
 ```
 
-Start the web app and API together:
+Open `https://localhost:3001` after trusting the local certificate authority described below. Follow the setup steps and enter the code printed by the EchoBridge API on the final step. SQLite is initialized automatically.
+
+- **Run on this computer** starts LiveKit alongside EchoBridge on the server. On Linux x64 and ARM64, EchoBridge can download and verify the official server if it is missing. The browser connects to its signaling through the EchoBridge address.
+- **Connect to a LiveKit server** uses your LiveKit Cloud project or a server you already run. Enter its WebSocket URL, API key, and secret. EchoBridge checks the credentials before saving them.
+
+Setup settings are stored in SQLite and reused on restart. After completing setup, create an account or sign in. When running a managed local server, EchoBridge starts and stops LiveKit with the API process.
+
+Enter a Gemini API key during setup to enable live captions. On an existing installation, open `/setup` and use the code printed by the API on startup to add the key. Servers can also set `GEMINI_API_KEY` in the backend environment.
+
+## Local development
+
+Run `bun run dev` to start Vite and the API together. Open `http://localhost:5173` and complete the same setup if needed. Run `bun test` for the API tests or `bun run typecheck` for the frontend type check.
+
+## Build and run a release
+
+From the repository root:
 
 ```bash
-npm run dev
+bun install --frozen-lockfile
+bun run build
+bun run start
 ```
 
-- Frontend: http://localhost:5173
-- API health: http://localhost:3001/health
+The Bun process serves the built frontend and the API on port `3001` by default. Set `HOST` and `PORT` to control the listener. Keep the repository layout and `apps/web/dist` in the release. For a separate frontend host, set `VITE_API_URL` before the build and set `WEB_ORIGIN` on the API.
 
-Useful commands:
+### HTTPS
 
-```bash
-npm run dev:web
-npm run dev:api
-npm run typecheck
-npm run build
-```
+`bun run start` serves HTTPS on port `3001`. EchoBridge uses OpenSSL to create a local CA and a server certificate for localhost and the server's interface addresses. On Fedora, install `openssl` if the command is missing. Set `HTTPS_HOST` to the hostname or public IP that users enter if that address is not on a local interface.
 
-The root npm run dev command starts both workspaces with concurrently. The API process uses Bun because Bun provides the in-memory SQLite driver used by this prototype.
+For a browser on another device, copy the public `data/tls/echobridge-ca.crt` file from the server and import it as a trusted CA for websites. In Firefox, open **Settings → Privacy & Security → Certificates → View Certificates → Authorities → Import**. EchoBridge prints the exact path on startup when using a custom `SQLITE_PATH`. Keep both private keys on the server. The same CA is reused on restart.
 
-## Temporary database behavior
+To use an existing TLS certificate, set both `HTTPS_CERT_FILE` and `HTTPS_KEY_FILE`. When an existing reverse proxy serves HTTPS, set `HTTPS=off` on EchoBridge and have the proxy forward WebSocket upgrades for `/livekit/` and `/api/voice-calls/:id/captions`.
 
-The API opens SQLite with an in-memory database. Tables exist only in the API process memory. When the API process stops or restarts, all registered users, sessions, friend relationships, friend requests, profile edits, and call metadata are deleted. No local database file is created.
+### SQLite storage
 
-The browser keeps the session token in sessionStorage. A token becomes unusable when the API process restarts because the corresponding server-side session has been cleared.
+Development and release use the same file-backed SQLite database at `data/echobridge.sqlite` by default. For a deployed release, mount a writable persistent directory and point `SQLITE_PATH` to it, for example `/var/lib/echobridge/echobridge.sqlite`. Use one API instance with that volume. Keep the database and its SQLite WAL files on the same volume. Startup creates missing tables and keeps existing data. The older in-memory version had no database file to migrate.
 
-## Current features
+### LiveKit
 
-- Register and log in with email and password.
-- Registration collects username, country / region, and preferred language.
-- Preferred language is suggested from the selected region and can be changed before registration.
-- Profile editing and language preference updates.
-- Username-based user lookup.
-- Friend requests, accept / decline, list friends, and remove a friend.
-- Call metadata create / list / delete endpoints.
-- Presence states: online, busy, and offline.
-- Responsive sidebar that can collapse and expand.
-- Light and dark themes.
-- Dashboard, contacts, friend requests, call history, profile, and settings screens.
+Use the browser setup for new installations. A deployment with all three environment variables already configured can continue using them:
 
-## API routes
+| Variable | Value |
+| --- | --- |
+| `LIVEKIT_URL` | Browser-reachable LiveKit WebSocket URL, for example `wss://rtc.example.com` |
+| `LIVEKIT_API_KEY` | API key from the LiveKit server or Cloud project |
+| `LIVEKIT_API_SECRET` | Matching server-side secret |
 
-- GET /health
-- POST /api/auth/register
-- POST /api/auth/login
-- GET /api/auth/me
-- POST /api/auth/logout
-- GET /api/profile
-- PATCH /api/profile
-- PATCH /api/presence
-- GET /api/users/:username
-- GET /api/friends
-- DELETE /api/friends/:userId
-- GET /api/friend-requests
-- POST /api/friend-requests
-- POST /api/friend-requests/:id/accept
-- DELETE /api/friend-requests/:id
-- GET /api/calls
-- POST /api/calls
-- DELETE /api/calls/:id
+Serve EchoBridge over HTTPS for microphone access. Use a [single-node LiveKit server](https://docs.livekit.io/transport/self-hosting/deployment/) for a self-hosted deployment without a separate datastore. Leave the LiveKit `redis` section unset and set `room.auto_create: false`. In LiveKit Cloud, disable **Automatically create rooms on participant join** in the project settings. EchoBridge creates a room limited to two users after the recipient accepts. The browser gets a short-lived room token that can publish only microphone audio. See [LiveKit room management](https://docs.livekit.io/intro/basics/rooms-participants-tracks/rooms/) and [media ports and firewall setup](https://docs.livekit.io/transport/self-hosting/ports-firewall/).
 
-All routes except /health, registration, and login require a bearer session token.
+Managed LiveKit keeps port `7880` on loopback. Browsers use the secure EchoBridge connection for signaling and reach LiveKit directly on TCP `7881` and UDP `7882` for media. Allow those media ports on the server firewall. Set `LIVEKIT_USE_EXTERNAL_IP=true` if a managed LiveKit server needs to advertise an external IP behind NAT.
 
-## Prototype limitations
+## Call behavior
 
-The voice-call screen and subtitle content are still a visual demo. Real microphone capture, WebRTC signaling / media, incoming call delivery, live speech recognition, translation, and translated speech synthesis are not implemented yet. Presence is also not yet synchronized between users.
+- Calls ring in the signed-in web app. The recipient can accept or decline and the caller can cancel. Unanswered invitations expire after 35 seconds.
+- Both participants can mute their microphones or turn off local speaker playback. Either participant can end the call. EchoBridge shows one shared call record in each participant's history.
+- After connecting, each participant can choose **Show captions** to see the other person's original speech and its translation into their own preferred language. EchoBridge sends the subscribed LiveKit microphone track to [Gemini 4 Live](https://aistudio.google.com/docs/models/gemini-4-live) while captions are on. Captions are displayed during the call. Previously stored translation logs can be opened from history.
 
-This prototype has no messaging, video calls, group calls, saved transcript, or saved audio recording.
+## Realtime workspace
 
-## Database migration path
+The browser opens an authenticated SSE connection to `GET /api/events` while signed in. Friend requests, availability, call invitations, and call history refresh as changes occur. A user goes offline when their last tab disconnects, with a three-second grace period for reloads. Their availability preference remains in SQLite.
 
-The development database is deliberately ephemeral. Before production, replace the Bun SQLite adapter with PostgreSQL, add migrations and durable sessions, and add stronger production security controls. Do not use this in-memory setup for real accounts or sensitive data.
+The browser reconnects and reloads the current state if the stream drops. When deploying behind a reverse proxy, stream `/api/events` without buffering and allow its 15-second keepalive messages through.
+Allow WebSocket upgrades on `/api/voice-calls/:id/captions` for live captions.
+
+## API
+
+Workspace routes require a bearer session token. The health check, installation routes, registration, and login are available before signing in.
+
+- Accounts and presence: `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`, `PATCH /api/auth/password`, `POST /api/auth/logout`, `GET|PATCH /api/profile`, `PATCH /api/presence`.
+- Friends: `GET /api/users/:username`, `GET /api/friends`, `DELETE /api/friends/:userId`, `GET|POST /api/friend-requests`, `POST /api/friend-requests/:id/accept`, `DELETE /api/friend-requests/:id`.
+- Installation status uses `GET /api/setup`. Completing setup uses `POST /api/setup` with the one-time code. Add Gemini to an existing installation with `POST /api/setup/gemini` and the setup code.
+- Realtime events use `GET /api/events`.
+- Live calls: `POST /api/voice-calls`, `POST /api/voice-calls/poll`, `POST /api/voice-calls/:id/accept`, `POST /api/voice-calls/:id/token`, `POST /api/voice-calls/:id/ready`, `POST /api/voice-calls/:id/end`.
+- Captions stream over `/api/voice-calls/:id/captions` with the participant's session token in the first WebSocket message.
+- History: `GET /api/calls`, `GET /api/calls/:id/transcript`, `DELETE /api/calls/:id`.

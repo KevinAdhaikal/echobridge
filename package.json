@@ -5,9 +5,11 @@
   "scripts": {
     "dev": "concurrently -k -n WEB,API -c cyan,magenta \"bun run dev:web\" \"bun run dev:api\"",
     "dev:web": "cd apps/web && bun run dev",
-    "dev:api": "cd apps/api && bun run dev",
+    "dev:api": "bun --watch apps/api/src/index.ts",
     "build": "cd apps/web && bun run build",
-    "typecheck": "cd apps/web && bun run typecheck"
+    "start": "NODE_ENV=production bun apps/api/src/index.ts",
+    "typecheck": "cd apps/web && bun run typecheck",
+    "test": "bun test"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"

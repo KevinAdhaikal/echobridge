@@ -1,0 +1,60 @@
+:where(.button, .icon-button, .round-call-button, .friend-call-action, .call-action) {
+  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
+}
+:where(.button, .icon-button, .round-call-button, .friend-call-action, .call-action):focus-visible {
+  outline: 2px solid #7768ef;
+  outline-offset: 3px;
+}
+.effect-fill, .effect-goo { position: relative; isolation: isolate; overflow: clip; }
+.effect-fill::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: #0003;
+  transform: scaleY(0);
+  transform-origin: bottom;
+  transition: transform 240ms cubic-bezier(.22, .7, .25, 1);
+  pointer-events: none;
+}
+.effect-fill:enabled:is(:hover, :focus-visible)::before { transform: scaleY(1); }
+.goo-liquid {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  filter: url(#button-goo);
+  pointer-events: none;
+}
+.goo-liquid::before, .goo-liquid::after {
+  content: '';
+  position: absolute;
+  bottom: -65%;
+  width: 80%;
+  height: 150%;
+  border-radius: 50%;
+  background: #3f34a8;
+  transform: translateY(96%);
+  transition: transform 350ms cubic-bezier(.25, .75, .25, 1);
+}
+.goo-liquid::before { left: -10%; }
+.goo-liquid::after { right: -10%; transition-delay: 35ms; }
+.effect-goo:enabled:is(:hover, :focus-visible) .goo-liquid::before { transform: translateY(-17%); }
+.effect-goo:enabled:is(:hover, :focus-visible) .goo-liquid::after { transform: translateY(-30%); }
+.button-filter { position: absolute; width: 0; height: 0; pointer-events: none; }
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  :where(.button, .icon-button, .round-call-button, .friend-call-action, .call-action):enabled:hover {
+    transform: translateY(-1px);
+  }
+  :where(.button, .icon-button, .round-call-button, .friend-call-action, .call-action):enabled:active {
+    transform: translateY(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.button, .icon-button, .round-call-button, .friend-call-action, .call-action),
+  .effect-fill::before, .goo-liquid::before, .goo-liquid::after,
+  .profile-save-enter-active, .profile-save-leave-active {
+    transition: none;
+  }
+  :is(.button, .icon-button, .round-call-button, .friend-call-action, .call-action):hover { transform: none; }
+}

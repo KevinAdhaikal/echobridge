@@ -1,0 +1,41 @@
+.app-shell .workspace-topbar {
+  flex-basis: var(--workspace-header-height);
+  height: var(--workspace-header-height);
+  min-height: var(--workspace-header-height);
+  padding-inline: calc(max(0px, (100% - var(--workspace-content-width)) / 2) + var(--workspace-gutter)) 24px;
+  gap: 12px;
+}
+.workspace-topbar .workspace-title {
+  margin: 0;
+  font: inherit;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -.5px;
+  line-height: 1.25;
+  color: var(--ui-text);
+}
+.workspace-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--ui-text);
+  font-size: 14px;
+}
+.workspace-breadcrumb > svg { flex: none; color: var(--ui-secondary); }
+.workspace-breadcrumb > button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ui-secondary);
+  font: inherit;
+  white-space: nowrap;
+}
+.workspace-breadcrumb > button:hover { color: var(--ui-text); text-decoration: underline; }
+@media (max-width: 820px) {
+  .app-shell .workspace-topbar { padding-right: var(--workspace-gutter); gap: 8px; }
+}
+@media (max-width: 560px) {
+  .workspace-topbar .workspace-title { font-size: 18px; }
+  .workspace-breadcrumb { font-size: 12px; flex-wrap: wrap; gap: 2px 4px; }
+}

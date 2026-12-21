@@ -1,13 +1,29 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
 import CustomSelect from './CustomSelect.vue'
+import ThemeToggle from './components/ThemeToggle.vue'
+import type { SetupInput, SetupStatus } from './features/setup/SetupPage.vue'
+import ProfileSettings from './features/profile/ProfileSettings.vue'
+import { editableProfile, initialsFor } from './features/profile/profile'
+import type { LanguageOption, PasswordChange, Profile, ProfileImage, ProfileResponse } from './features/profile/profile'
+import CallHistory from './features/calls/CallHistory.vue'
+import CallLogButton from './features/calls/CallLogButton.vue'
+import CallTranslationLog from './features/calls/CallTranslationLog.vue'
+import { callTypeLabel } from './features/calls/translation-log'
+import type { CallRecord, TranslationLog } from './features/calls/translation-log'
+import WorkspaceSidebar from './features/workspace/WorkspaceSidebar.vue'
+import WorkspaceTopBar from './features/workspace/WorkspaceTopBar.vue'
+import { useGreeting } from './features/workspace/greeting'
+import { listenForWorkspaceEvents } from './features/workspace/events'
+import { contactPresence, isAvailable, presenceLabel } from './features/workspace/presence'
+import type { ContactPresence, PresenceSettings } from './features/workspace/presence'
 import {
-  AudioLines, Camera, Check, ChevronRight, Menu, Moon, Sun,
-  Globe2, Languages,
-  LayoutDashboard, LogOut, Mic, MicOff, MoreHorizontal, Phone,
+  AudioLines, Check, ChevronRight,
+  Globe2,
+  MoreHorizontal, Phone,
   PhoneCall, PhoneIncoming, PhoneMissed, PhoneOutgoing, PhoneOff,
-  Plus, Search, ShieldCheck, Trash2,
-  UserRoundPlus, Users, Volume2, X,
+  Plus, Search,
+  UserRoundPlus, Users, X,
 } from 'lucide-vue-next'
 
 declare global {
@@ -28,7 +44,6 @@ declare global {
   }
 }
 
-type LanguageOption = { code: string; name: string; region: string; flag: string }
 type Contact = {
   id: number
   name: string
@@ -36,25 +51,33 @@ type Contact = {
   country: string
   flag: string
   language: string
-  status: 'online' | 'busy' | 'offline'
+  languageCode: string
+  status: ContactPresence
+  statusMessage: string
   initials: string
   color: string
   requestId?: number
   avatarData?: string
 }
-type CallRecord = {
-  id: number
-  name: string
-  username: string
-  country: string
-  flag: string
-  status: 'incoming' | 'outgoing' | 'missed'
-  date: string
-  duration: string
-  initials: string
-  color: string
-  avatarData?: string
+type ContactResponse = {
+  id: number; display_name?: string; displayName?: string; username: string; country: string
+  region_code?: string; regionCode?: string; preferred_language?: string; preferredLanguage?: string
+  presence?: string; request_id?: number; avatar_data?: string; avatarData?: string
+  status_message?: string; statusMessage?: string
 }
+type CallResponse = ContactResponse & {
+  direction: CallRecord['status']; duration_seconds: number; created_at: string; has_transcript?: number
+}
+type VoiceCallResponse = {
+  id: string
+  direction: 'incoming' | 'outgoing'
+  accepted: boolean
+  startedAt: number | null
+  peer: ContactResponse
+}
+
+const SetupPage = defineAsyncComponent(() => import('./features/setup/SetupPage.vue'))
+const VoiceCall = defineAsyncComponent(() => import('./features/calls/VoiceCall.vue'))
 
 const languages: LanguageOption[] = [
   { code: 'id', name: 'Indonesian', region: 'Indonesia', flag: '🇮🇩' },
@@ -78,10 +101,20 @@ const outgoingRequests = ref<Contact[]>([])
 const sentRequests = ref<string[]>([])
 const friendSearchResult = ref<Contact | null>(null)
 const callHistory = ref<CallRecord[]>([])
+const selectedLog = ref<CallRecord | null>(null)
+const availability = ref<PresenceSettings>({ presence: 'online', statusMessage: '' })
+let contactRequest = 0
+let friendRequest = 0
+let historyRequest = 0
+let accountRequest = 0
+let fallbackTimer: number | undefined
+let workspaceStream: AbortController | undefined
+let streamReady = false
+let workspaceRefreshFailed = false
 
 const activePage = ref('home')
 
-const currentUser = ref({
+const currentUser = ref<Profile>({
   name: '',
   username: '',
   country: '',
@@ -91,20 +124,12 @@ const currentUser = ref({
   avatarData: '',
   bannerData: '',
 })
-const profileDraft = ref({
-  name: '',
-  bio: '',
-  regionCode: 'id',
-  languageCode: 'id',
-  avatarData: '',
-  bannerData: '',
-})
-const avatarPicker = ref<HTMLInputElement | null>(null)
-const bannerPicker = ref<HTMLInputElement | null>(null)
+const profileDraft = ref(editableProfile(currentUser.value))
+const sidebarAccount = computed(() => ({ ...currentUser.value, ...availability.value }))
 const friendViewFilter = ref<'all' | 'online' | 'requests'>('all')
 const friendRequestView = ref<'incoming' | 'outgoing'>('incoming')
-const settingsSection = ref<'account' | 'language'>('account')
 const profileSaving = ref(false)
+const profileMediaSaving = ref(false)
 const profileSaveError = ref('')
 const toast = ref<{ title: string; message: string; kind: 'success' | 'error' } | null>(null)
 const sweetAlertAvailable = ref(false)
@@ -116,14 +141,27 @@ const addFriendOpen = ref(false)
 const addFriendQuery = ref('')
 const addFriendNotice = ref('')
 const searchQuery = ref('')
-const activeCall = ref<Contact | null>(null)
-const incomingCall = ref<Contact | null>(null)
-const microphoneMuted = ref(false)
-const speakerEnabled = ref(true)
-const callStarted = ref(false)
-const API_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:3001'
+const voiceCall = ref<VoiceCallResponse | null>(null)
+const callBusy = ref(false)
+const callError = ref('')
+let voiceRevision = 0
+let pollingCall = false
+let pendingVoicePoll = false
+let voiceRefreshFailed = false
+let voiceTimer: number | undefined
+const callPeer = computed(() => {
+  const peer = voiceCall.value?.peer
+  return peer ? contacts.value.find((contact) => contact.id === peer.id) ?? toContact(peer) : null
+})
+const incomingCall = computed(() => voiceCall.value?.direction === 'incoming' && !voiceCall.value.accepted ? callPeer.value : null)
+const API_URL = import.meta.env.VITE_API_URL || ''
 const isAuthenticated = ref(false)
 const authReady = ref(false)
+const setupStatus = ref<SetupStatus | null>(null)
+const setupError = ref('')
+const setupRequested = ref(window.location.pathname === '/setup')
+const showSetup = computed(() => Boolean(setupError.value || setupStatus.value?.required ||
+  (setupRequested.value && setupStatus.value && !setupStatus.value.geminiAvailable)))
 const authMode = ref<'login' | 'register'>('register')
 const authBusy = ref(false)
 const authError = ref('')
@@ -131,9 +169,10 @@ const authSuccess = ref('')
 const authForm = ref({ displayName: '', username: '', email: '', password: '' })
 const authRegion = ref('id')
 const authLanguage = ref('id')
-const sidebarCollapsed = ref(false)
+const narrowWorkspace = window.matchMedia('(max-width: 820px)')
+const sidebarCollapsed = ref(narrowWorkspace.matches)
+const greeting = useGreeting()
 const theme = ref<'light' | 'dark'>(sessionStorage.getItem('echobridge-theme') === 'dark' ? 'dark' : 'light')
-const userInitials = computed(() => currentUser.value.name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase()).join('') || 'EB')
 const authRegionInfo = computed(() => languages.find((item) => item.code === authRegion.value) ?? languages[0]!)
 const regionSelectOptions = computed(() => languages.map((item) => ({ value: item.code, label: `${item.flag}  ${item.region}` })))
 const languageSelectOptions = computed(() => languages.map((item) => ({ value: item.code, label: item.name })))
@@ -149,11 +188,12 @@ async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T
     },
   })
   const payload = await response.json().catch(() => ({}))
+  if (response.status === 401 && token) sessionExpired(token)
   if (!response.ok) throw new Error(payload.error ?? `Request failed (${response.status})`)
   return payload as T
 }
 
-function toContact(user: { id: number; display_name?: string; displayName?: string; username: string; country: string; region_code?: string; regionCode?: string; preferred_language?: string; preferredLanguage?: string; presence?: string; request_id?: number; avatar_data?: string; avatarData?: string }): Contact {
+function toContact(user: ContactResponse): Contact {
   const name = user.display_name ?? user.displayName ?? user.username
   const languageCode = user.preferred_language ?? user.preferredLanguage ?? 'en'
   const regionCode = user.region_code ?? user.regionCode ?? 'en'
@@ -168,37 +208,132 @@ function toContact(user: { id: number; display_name?: string; displayName?: stri
     country: user.country,
     flag: regionOption?.flag ?? '🌍',
     language,
-    status: user.presence === 'busy' || user.presence === 'offline' ? user.presence : 'online',
-    initials: name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase()).join('') || 'EB',
+    languageCode,
+    status: contactPresence(user.presence),
+    statusMessage: user.status_message ?? user.statusMessage ?? '',
+    initials: initialsFor(name),
     color: colors[index]!,
     requestId: user.request_id,
     avatarData: user.avatar_data ?? user.avatarData ?? '',
   }
 }
 
-async function refreshWorkspace() {
-  const [friendsResult, requestsResult, callsResult] = await Promise.all([
-    apiRequest<{ friends: Array<{ id: number; display_name: string; username: string; country: string; region_code: string; preferred_language: string; presence: string; avatar_data?: string }> }>('/api/friends'),
-    apiRequest<{ incoming: Array<{ request_id: number; id: number; display_name: string; username: string; country: string; region_code: string; preferred_language: string; presence: string; avatar_data?: string }>; outgoing: Array<{ request_id: number; id: number; display_name: string; username: string; country: string; region_code: string; preferred_language: string; presence: string; avatar_data?: string }> }>('/api/friend-requests'),
-    apiRequest<{ calls: Array<{ id: number; direction: 'incoming' | 'outgoing' | 'missed'; duration_seconds: number; created_at: string; display_name: string; username: string; country: string; region_code: string; presence: string; avatar_data?: string }> }>('/api/calls'),
-  ])
-  contacts.value = friendsResult.friends.map(toContact)
-  requests.value = requestsResult.incoming.map((request) => toContact({ ...request, request_id: request.request_id }))
-  outgoingRequests.value = requestsResult.outgoing.map((request) => toContact({ ...request, request_id: request.request_id }))
-  sentRequests.value = requestsResult.outgoing.map((request) => request.username.startsWith('@') ? request.username.toLowerCase() : `@${request.username.toLowerCase()}`)
-  callHistory.value = callsResult.calls.map((call) => {
-    const person = toContact({ id: call.id, display_name: call.display_name, username: call.username, country: call.country, region_code: call.region_code, avatar_data: call.avatar_data })
-    return {
-      ...person,
-      id: call.id,
-      status: call.direction,
-      date: new Date(call.created_at).toLocaleString(),
-      duration: call.duration_seconds ? `${Math.floor(call.duration_seconds / 60)} min` : '—',
-    }
+async function refreshContacts() {
+  const request = ++contactRequest
+  const session = sessionStorage.getItem('echobridge-token')
+  const result = await apiRequest<{ friends: ContactResponse[] }>('/api/friends')
+  if (request === contactRequest && session === sessionStorage.getItem('echobridge-token')) {
+    contacts.value = result.friends.map(toContact)
+  }
+}
+
+function durationLabel(seconds: number) {
+  return seconds >= 60 ? `${Math.floor(seconds / 60)} min` : seconds ? `${seconds} sec` : '—'
+}
+
+async function refreshFriendRequests() {
+  const request = ++friendRequest
+  const session = sessionStorage.getItem('echobridge-token')
+  const result = await apiRequest<{ incoming: ContactResponse[]; outgoing: ContactResponse[] }>('/api/friend-requests')
+  if (request !== friendRequest || session !== sessionStorage.getItem('echobridge-token')) return
+  requests.value = result.incoming.map(toContact)
+  outgoingRequests.value = result.outgoing.map(toContact)
+  sentRequests.value = outgoingRequests.value.map((request) => request.username.toLowerCase())
+}
+
+async function refreshHistory() {
+  const request = ++historyRequest
+  const session = sessionStorage.getItem('echobridge-token')
+  const result = await apiRequest<{ calls: CallResponse[] }>('/api/calls')
+  if (request !== historyRequest || session !== sessionStorage.getItem('echobridge-token')) return
+  callHistory.value = result.calls.map((call) => ({
+    ...toContact(call),
+    status: call.direction,
+    date: new Date(call.created_at.replace(' ', 'T') + 'Z').toLocaleString(),
+    duration: durationLabel(call.duration_seconds),
+    hasTranscript: Boolean(call.has_transcript),
+  }))
+}
+
+function refreshFriends() {
+  return Promise.all([refreshContacts(), refreshFriendRequests()])
+}
+
+function refreshWorkspace() {
+  return Promise.all([refreshFriends(), refreshHistory()])
+}
+
+async function refreshAccount() {
+  const request = ++accountRequest
+  const session = sessionStorage.getItem('echobridge-token')
+  const { user } = await apiRequest<{ user: ProfileResponse }>('/api/profile')
+  if (request !== accountRequest || session !== sessionStorage.getItem('echobridge-token')) return
+  availability.value = { presence: user.presence ?? 'online', statusMessage: user.statusMessage ?? '' }
+}
+
+function sessionExpired(token: string) {
+  if (!isAuthenticated.value || token !== sessionStorage.getItem('echobridge-token')) return
+  clearSession()
+  authError.value = 'Your session has ended. Sign in again to continue.'
+}
+
+function refreshFromEvent(...updates: Promise<unknown>[]) {
+  void Promise.all(updates).catch(() => { workspaceRefreshFailed = true })
+}
+
+function startWorkspaceStream() {
+  const token = sessionStorage.getItem('echobridge-token')
+  if (!isAuthenticated.value || !token || workspaceStream) return
+  const controller = new AbortController()
+  workspaceStream = controller
+  void listenForWorkspaceEvents({
+    url: API_URL + '/api/events',
+    token,
+    signal: controller.signal,
+    receive(event) {
+      switch (event) {
+        case 'ready':
+          streamReady = true
+          workspaceRefreshFailed = false
+          refreshFromEvent(refreshWorkspace(), refreshAccount())
+          void pollVoiceCall()
+          break
+        case 'account':
+          refreshFromEvent(refreshAccount())
+          break
+        case 'contacts':
+          refreshFromEvent(refreshContacts())
+          break
+        case 'friends':
+          refreshFromEvent(refreshFriends())
+          break
+        case 'history':
+          refreshFromEvent(refreshHistory())
+          break
+        case 'voice':
+          void pollVoiceCall()
+          break
+      }
+    },
+    disconnected() { streamReady = false },
+    unauthorized() { sessionExpired(token) },
   })
 }
 
-function applyUser(user: { displayName: string; username: string; country: string; regionCode: string; preferredLanguage: string; bio?: string; avatarData?: string; bannerData?: string }) {
+function stopWorkspaceStream() {
+  workspaceStream?.abort()
+  workspaceStream = undefined
+  streamReady = false
+}
+
+function beginSession(user: ProfileResponse) {
+  availability.value = { presence: user.presence ?? 'online', statusMessage: user.statusMessage ?? '' }
+  applyUser(user)
+  isAuthenticated.value = true
+  startWorkspaceStream()
+}
+
+function applyUser(user: ProfileResponse, resetDraft = true) {
   currentUser.value = {
     name: user.displayName,
     username: user.username.startsWith('@') ? user.username : `@${user.username}`,
@@ -209,15 +344,7 @@ function applyUser(user: { displayName: string; username: string; country: strin
     avatarData: user.avatarData ?? '',
     bannerData: user.bannerData ?? '',
   }
-  profileDraft.value = {
-    name: user.displayName,
-    bio: user.bio ?? '',
-    regionCode: user.regionCode,
-    languageCode: user.preferredLanguage,
-    avatarData: user.avatarData ?? '',
-    bannerData: user.bannerData ?? '',
-  }
-  isAuthenticated.value = true
+  if (resetDraft) profileDraft.value = editableProfile(currentUser.value)
 }
 
 function changeAuthMode(mode: 'login' | 'register') {
@@ -229,35 +356,6 @@ function changeAuthMode(mode: 'login' | 'register') {
 function onAuthRegionChange() {
   authLanguage.value = authRegionInfo.value.code
 }
-function selectProfileImage(kind: 'avatar' | 'banner') {
-  if (kind === 'avatar') avatarPicker.value?.click()
-  else bannerPicker.value?.click()
-}
-function handleProfileImage(event: Event, kind: 'avatar' | 'banner') {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
-  input.value = ''
-  if (!file) return
-  if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
-    notify('Unsupported image', 'Choose a PNG, JPEG, or WebP image.', 'error')
-    return
-  }
-  if (file.size > 2 * 1024 * 1024) {
-    notify('Image is too large', 'Use an image smaller than 2 MB.', 'error')
-    return
-  }
-  const reader = new FileReader()
-  reader.onload = () => {
-    if (typeof reader.result !== 'string') return
-    if (kind === 'avatar') profileDraft.value.avatarData = reader.result
-    else profileDraft.value.bannerData = reader.result
-    profileSaveError.value = ''
-    notify(kind === 'avatar' ? 'Profile photo ready' : 'Profile background ready', 'Save your changes to apply it to your profile.')
-  }
-  reader.onerror = () => notify('Image could not be read', 'Try selecting another image.', 'error')
-  reader.readAsDataURL(file)
-}
-
 async function submitAuth() {
   authBusy.value = true
   authError.value = ''
@@ -272,12 +370,13 @@ async function submitAuth() {
           preferredLanguage: authLanguage.value,
         }
       : { email: authForm.value.email, password: authForm.value.password }
-    const result = await apiRequest<{ token: string; user: { displayName: string; username: string; country: string; regionCode: string; preferredLanguage: string; bio?: string; avatarData?: string; bannerData?: string } }>(path, {
+    const result = await apiRequest<{ token: string; user: ProfileResponse }>(path, {
       method: 'POST',
       body: JSON.stringify(body),
     })
     sessionStorage.setItem('echobridge-token', result.token)
-    applyUser(result.user)
+    authForm.value.password = ''
+    beginSession(result.user)
     await refreshWorkspace()
     activePage.value = 'home'
   } catch (error) {
@@ -326,8 +425,29 @@ function confirmSignOut() {
 }
 
 async function signOut() {
-  try { await apiRequest('/api/auth/logout', { method: 'POST' }) } catch { /* Temporary API may already be stopped. */ }
+  try { await apiRequest('/api/auth/logout', { method: 'POST' }) } catch { /* Clear the local session if the API is unreachable. */ }
+  clearSession()
+}
+
+function clearSession() {
+  stopWorkspaceStream()
   sessionStorage.removeItem('echobridge-token')
+  closeConfirmation()
+  addFriendOpen.value = false
+  voiceRevision++
+  pendingVoicePoll = false
+  voiceRefreshFailed = false
+  workspaceRefreshFailed = false
+  voiceCall.value = null
+  callBusy.value = false
+  callError.value = ''
+  selectedLog.value = null
+  contacts.value = []
+  requests.value = []
+  outgoingRequests.value = []
+  sentRequests.value = []
+  friendSearchResult.value = null
+  callHistory.value = []
   isAuthenticated.value = false
   authForm.value.password = ''
   changeAuthMode('login')
@@ -338,94 +458,257 @@ function toggleTheme() {
   sessionStorage.setItem('echobridge-theme', theme.value)
 }
 
-onMounted(async () => {
-  sweetAlertAvailable.value = Boolean(window.Swal)
+function updateSidebarLayout(event: MediaQueryListEvent) {
+  sidebarCollapsed.value = event.matches
+}
+
+async function loadInstallation() {
+  setupError.value = ''
+  try {
+    setupStatus.value = await apiRequest<SetupStatus>('/api/setup', { signal: AbortSignal.timeout(10_000) })
+  } catch {
+    setupError.value = 'Could not reach the EchoBridge API. Check that the server is running and try again.'
+    return
+  }
+  if (setupStatus.value.required) return
+  if (setupRequested.value) {
+    if (!setupStatus.value.geminiAvailable) return
+    window.history.replaceState(null, '', '/')
+    setupRequested.value = false
+  }
   const token = sessionStorage.getItem('echobridge-token')
   if (!token) {
     authReady.value = true
     return
   }
   try {
-    const result = await apiRequest<{ user: { displayName: string; username: string; country: string; regionCode: string; preferredLanguage: string; bio?: string; avatarData?: string; bannerData?: string } }>('/api/auth/me')
-    applyUser(result.user)
-    await updatePresence('online')
+    const result = await apiRequest<{ user: ProfileResponse }>('/api/auth/me')
+    beginSession(result.user)
+    await refreshWorkspace().catch(() => notify('Could not load workspace', 'Refresh the page to try again.', 'error'))
   } catch {
     sessionStorage.removeItem('echobridge-token')
   } finally {
     authReady.value = true
   }
+}
+
+async function completeInstallation(input: SetupInput) {
+  const path = setupStatus.value?.required === false ? '/api/setup/gemini' : '/api/setup'
+  await apiRequest(path, { method: 'POST', body: JSON.stringify(input) })
+  await loadInstallation()
+}
+
+function openCaptionSocket(callId: string) {
+  const token = sessionStorage.getItem('echobridge-token')
+  if (!token) throw new Error('Sign in to use live captions.')
+  const url = new URL(`${API_URL}/api/voice-calls/${encodeURIComponent(callId)}/captions`, window.location.href)
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+  const socket = new WebSocket(url)
+  socket.addEventListener('open', () => socket.send(JSON.stringify({ token })), { once: true })
+  return socket
+}
+
+onMounted(() => {
+  narrowWorkspace.addEventListener('change', updateSidebarLayout)
+  window.addEventListener('focus', refreshWithoutStream)
+  window.addEventListener('pageshow', startWorkspaceStream)
+  window.addEventListener('pagehide', leaveCallOnPageHide)
+  voiceTimer = window.setInterval(() => {
+    if (!streamReady || voiceRefreshFailed) void pollVoiceCall()
+  }, 1500)
+  fallbackTimer = window.setInterval(refreshWithoutStream, 15_000)
+  sweetAlertAvailable.value = Boolean(window.Swal)
+  void loadInstallation()
+})
+onBeforeUnmount(() => {
+  narrowWorkspace.removeEventListener('change', updateSidebarLayout)
+  window.removeEventListener('focus', refreshWithoutStream)
+  window.removeEventListener('pageshow', startWorkspaceStream)
+  window.removeEventListener('pagehide', leaveCallOnPageHide)
+  window.clearInterval(voiceTimer)
+  window.clearInterval(fallbackTimer)
+  stopWorkspaceStream()
 })
 
-const profileDraftRegion = computed(() => languages.find((item) => item.code === profileDraft.value.regionCode) ?? languages[0]!)
-const profileDraftLanguage = computed(() => languages.find((item) => item.code === profileDraft.value.languageCode) ?? languages[0]!)
-const profileDraftInitials = computed(() => profileDraft.value.name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase()).join('') || 'EB')
 const profileDirty = computed(() =>
   profileDraft.value.name !== currentUser.value.name ||
+  profileDraft.value.username !== currentUser.value.username.replace(/^@/, '') ||
   profileDraft.value.bio !== currentUser.value.bio ||
   profileDraft.value.regionCode !== currentUser.value.regionCode ||
-  profileDraft.value.languageCode !== currentUser.value.languageCode ||
-  profileDraft.value.avatarData !== currentUser.value.avatarData ||
-  profileDraft.value.bannerData !== currentUser.value.bannerData,
+  profileDraft.value.languageCode !== currentUser.value.languageCode,
 )
-const preferredLanguage = computed(() => languages.find((item) => item.code === currentUser.value.languageCode) ?? languages[0]!)
 const filteredContacts = computed(() => contacts.value.filter((contact) =>
   `${contact.name} ${contact.username} ${contact.country}`.toLowerCase().includes(searchQuery.value.toLowerCase()),
 ))
-const visibleFriends = computed(() => filteredContacts.value.filter((contact) => friendViewFilter.value === 'all' || (friendViewFilter.value === 'online' && contact.status === 'online')))
+const visibleFriends = computed(() => filteredContacts.value.filter((contact) => friendViewFilter.value === 'all' || (friendViewFilter.value === 'online' && isAvailable(contact.status))))
 const visibleFriendRequests = computed(() => friendRequestView.value === 'incoming' ? requests.value : outgoingRequests.value)
 
 function go(page: string) {
   activePage.value = page
   searchQuery.value = ''
+  selectedLog.value = null
+  if (narrowWorkspace.matches) sidebarCollapsed.value = true
 }
-function updatePresence(presence: 'online' | 'busy' | 'offline') {
-  return apiRequest('/api/presence', {
-    method: 'PATCH',
-    body: JSON.stringify({ presence }),
-  }).then(() => refreshWorkspace()).catch((error) => {
-    authError.value = error instanceof Error ? error.message : 'Could not update presence.'
-  })
-}
-function startCall(contact: Contact) {
-  if (contact.status !== 'online') return
-  activeCall.value = contact
-  callStarted.value = false
-  microphoneMuted.value = false
-  incomingCall.value = null
-  void updatePresence('busy')
-}
-function acceptIncomingCall() {
-  const caller = incomingCall.value
-  if (!caller) return
-  startCall(caller)
-  connectCall('incoming')
-}
-function declineIncomingCall() {
-  incomingCall.value = null
-}
-async function connectCall(direction: CallRecord['status'] = 'outgoing') {
-  if (!activeCall.value) return
-  callStarted.value = true
-  try {
-    await apiRequest('/api/calls', {
-      method: 'POST',
-      body: JSON.stringify({ recipientId: activeCall.value.id, direction, durationSeconds: 0 }),
-    })
-    await refreshWorkspace()
-  } catch (error) {
-    authError.value = error instanceof Error ? error.message : 'Call metadata could not be saved.'
+
+function refreshWithoutStream() {
+  if ((!streamReady || workspaceRefreshFailed) && isAuthenticated.value && document.visibilityState === 'visible') {
+    workspaceRefreshFailed = false
+    refreshFromEvent(refreshWorkspace(), refreshAccount())
   }
 }
-function endCall() {
-  activeCall.value = null
-  callStarted.value = false
-  void updatePresence('online')
+
+async function savePresence(changes: Partial<PresenceSettings>) {
+  const request = ++accountRequest
+  const session = sessionStorage.getItem('echobridge-token')
+  const result = await apiRequest<PresenceSettings>('/api/presence', {
+    method: 'PATCH', body: JSON.stringify(changes),
+  })
+  if (request === accountRequest && session === sessionStorage.getItem('echobridge-token')) {
+    availability.value = { presence: result.presence, statusMessage: result.statusMessage }
+  }
 }
+
+function voiceRequest<T>(path: string, body?: object, keepalive = false) {
+  return apiRequest<T>('/api/voice-calls' + path, {
+    method: 'POST', body: JSON.stringify(body),
+    signal: AbortSignal.timeout(15_000), keepalive,
+  })
+}
+
+async function pollVoiceCall() {
+  if (!isAuthenticated.value) return
+  if (pollingCall || callBusy.value) {
+    pendingVoicePoll = true
+    return
+  }
+  pendingVoicePoll = false
+  const revision = voiceRevision
+  const previous = voiceCall.value
+  pollingCall = true
+  try {
+    const { call } = await voiceRequest<{ call: VoiceCallResponse | null }>('/poll')
+    if (revision !== voiceRevision) return
+    voiceRefreshFailed = false
+    voiceCall.value = call
+    if (previous?.id !== call?.id) callError.value = ''
+    if (previous && previous.id !== call?.id) {
+      if (previous.direction === 'outgoing' || previous.accepted) {
+        notify('Call ended', previous.startedAt === null ? 'The call ended before audio connected.' : 'The voice call has ended.')
+      }
+      void refreshHistory().catch(() => {})
+    }
+  } catch {
+    if (revision === voiceRevision) voiceRefreshFailed = true
+  } finally {
+    pollingCall = false
+    if (pendingVoicePoll && !callBusy.value) void pollVoiceCall()
+  }
+}
+
+async function changeVoiceCall(action: () => Promise<void>, failure: string) {
+  if (callBusy.value) return
+  const revision = ++voiceRevision
+  callBusy.value = true
+  callError.value = ''
+  try {
+    await action()
+  } catch (error) {
+    if (revision !== voiceRevision) return
+    callError.value = error instanceof Error ? error.message : 'Please try again.'
+    if (!voiceCall.value) notify(failure, callError.value, 'error')
+  } finally {
+    if (revision === voiceRevision) {
+      callBusy.value = false
+      if (pendingVoicePoll) void pollVoiceCall()
+    }
+  }
+}
+
+function startCall(contact: Contact) {
+  if (voiceCall.value || !isAvailable(contact.status)) return
+  void changeVoiceCall(async () => {
+    const revision = voiceRevision
+    const { call } = await voiceRequest<{ call: VoiceCallResponse }>('', { recipientId: contact.id })
+    if (revision === voiceRevision) voiceCall.value = call
+  }, 'Could not place call')
+}
+
+function acceptIncomingCall() {
+  const invitation = voiceCall.value
+  if (!invitation || !incomingCall.value) return
+  void changeVoiceCall(async () => {
+    const revision = voiceRevision
+    const { call } = await voiceRequest<{ call: VoiceCallResponse }>(`/${invitation.id}/accept`)
+    if (revision === voiceRevision) voiceCall.value = call
+  }, 'Could not accept call')
+}
+
+function endCall(message?: string) {
+  const call = voiceCall.value
+  if (!call) return
+  void changeVoiceCall(async () => {
+    const revision = voiceRevision
+    await voiceRequest(`/${call.id}/end`)
+    if (revision !== voiceRevision) return
+    voiceCall.value = null
+    void refreshHistory().catch(() => {})
+    if (message) notify('Call ended', message, 'error')
+  }, 'Could not end call')
+}
+
+function leaveCallOnPageHide() {
+  stopWorkspaceStream()
+  const call = voiceCall.value
+  if (call && (call.direction === 'outgoing' || call.accepted)) {
+    void voiceRequest(`/${call.id}/end`, undefined, true).catch(() => {})
+  }
+}
+
+async function loadCallToken(id: string) {
+  const result = await voiceRequest<{ url: string; token: string; signalProxy?: string }>(`/${id}/token`)
+  if (!result.signalProxy) return result
+  const signal = new URL(API_URL + result.signalProxy, window.location.href)
+  signal.protocol = signal.protocol === 'https:' ? 'wss:' : 'ws:'
+  return { url: signal.href, token: result.token }
+}
+
+async function markCallReady(id: string) {
+  await voiceRequest(`/${id}/ready`)
+}
+
+function languageName(code: string) {
+  return languages.find((language) => language.code === code)?.name ?? code
+}
+
+function openLog(call: CallRecord) {
+  go('calls')
+  selectedLog.value = call
+}
+
+async function loadTranslationLog(id: number, signal: AbortSignal) {
+  const saved = await apiRequest<{ transcript: TranslationLog }>(`/api/calls/${id}/transcript`, { signal })
+  return saved.transcript
+}
+
+function contactForCall(call: CallRecord) {
+  return contacts.value.find((contact) => contact.username === call.username)
+}
+
+function canRedial(call: CallRecord) {
+  const contact = contactForCall(call)
+  return Boolean(contact && isAvailable(contact.status))
+}
+
+function redial(call: CallRecord) {
+  const contact = contactForCall(call)
+  if (contact) startCall(contact)
+}
+
 async function acceptRequest(person: Contact) {
   if (!person.requestId) return
   try {
     await apiRequest(`/api/friend-requests/${person.requestId}/accept`, { method: 'POST' })
-    await refreshWorkspace()
+    await refreshFriends()
     notify('Friend request accepted', `${person.name} is now in your friends list.`)
   } catch (error) {
     notify('Could not accept request', error instanceof Error ? error.message : 'Please try again.', 'error')
@@ -435,7 +718,7 @@ async function declineRequest(person: Contact) {
   if (!person.requestId) return
   try {
     await apiRequest(`/api/friend-requests/${person.requestId}`, { method: 'DELETE' })
-    await refreshWorkspace()
+    await refreshFriends()
     notify('Request declined', `The request from ${person.name} was removed.`)
   } catch (error) {
     notify('Could not decline request', error instanceof Error ? error.message : 'Please try again.', 'error')
@@ -445,7 +728,7 @@ async function cancelOutgoingRequest(person: Contact) {
   if (!person.requestId) return
   try {
     await apiRequest(`/api/friend-requests/${person.requestId}`, { method: 'DELETE' })
-    await refreshWorkspace()
+    await refreshFriends()
     notify('Request cancelled', `Your request to ${person.name} was cancelled.`)
   } catch (error) {
     notify('Could not cancel request', error instanceof Error ? error.message : 'Please try again.', 'error')
@@ -455,7 +738,7 @@ async function removeFriend(person: Contact) {
   askConfirmation('Remove friend?', `${person.name} will be removed from your friends list.`, async () => {
     try {
       await apiRequest(`/api/friends/${person.id}`, { method: 'DELETE' })
-      await refreshWorkspace()
+      await refreshFriends()
       notify('Friend removed', `${person.name} is no longer in your friends list.`)
     } catch (error) {
       notify('Could not remove friend', error instanceof Error ? error.message : 'Please try again.', 'error')
@@ -463,10 +746,10 @@ async function removeFriend(person: Contact) {
   }, 'Remove friend', true)
 }
 async function deleteCall(call: CallRecord) {
-  askConfirmation('Delete call record?', `The call record with ${call.name} will be permanently removed.`, async () => {
+  askConfirmation('Delete call record?', `The call record with ${call.name} and your translation log for it will be removed from your history.`, async () => {
     try {
       await apiRequest(`/api/calls/${call.id}`, { method: 'DELETE' })
-      await refreshWorkspace()
+      await refreshHistory()
       notify('Call record deleted', 'The call history has been updated.')
     } catch (error) {
       notify('Could not delete call record', error instanceof Error ? error.message : 'Please try again.', 'error')
@@ -503,7 +786,7 @@ async function confirmFriendRequest() {
   try {
     await apiRequest('/api/friend-requests', { method: 'POST', body: JSON.stringify({ username: person.username }) })
     friendSearchResult.value = null
-    await refreshWorkspace()
+    await refreshFriends()
     addFriendOpen.value = false
     addFriendQuery.value = ''
     addFriendNotice.value = ''
@@ -512,110 +795,83 @@ async function confirmFriendRequest() {
     addFriendNotice.value = error instanceof Error ? error.message : 'Could not send friend request.'
   }
 }
+
+async function changePassword(change: PasswordChange) {
+  const session = sessionStorage.getItem('echobridge-token')
+  await apiRequest('/api/auth/password', { method: 'PATCH', body: JSON.stringify(change) })
+  if (session === sessionStorage.getItem('echobridge-token')) {
+    notify('Password changed', change.signOutOthers ? 'You’ve been signed out on other devices.' : 'Use your new password the next time you sign in.')
+  }
+}
+
+function patchProfile(fields: Record<string, string>) {
+  return apiRequest<{ user: ProfileResponse }>('/api/profile', { method: 'PATCH', body: JSON.stringify(fields) })
+}
+
 async function saveProfile() {
-  if (profileSaving.value || !profileDirty.value) return
-  const displayName = profileDraft.value.name.trim()
-  if (!displayName) {
-    profileSaveError.value = 'Display name cannot be empty.'
+  if (profileSaving.value || profileMediaSaving.value || !profileDirty.value) return
+  const { name, username, regionCode, languageCode, bio } = profileDraft.value
+  const region = languages.find((item) => item.code === regionCode)
+  if (!name.trim() || !/^[a-zA-Z0-9_.]{3,24}$/.test(username.trim()) || !region) {
+    profileSaveError.value = 'Enter a display name, a valid username, and a country or region.'
     return
   }
 
+  const session = sessionStorage.getItem('echobridge-token')
   profileSaving.value = true
   profileSaveError.value = ''
   try {
-    const result = await apiRequest<{ user: { displayName: string; username: string; country: string; regionCode: string; preferredLanguage: string; bio?: string; avatarData?: string; bannerData?: string } }>('/api/profile', {
-      method: 'PATCH',
-      body: JSON.stringify({
-        displayName,
-        country: profileDraftRegion.value.region,
-        regionCode: profileDraft.value.regionCode,
-        preferredLanguage: profileDraft.value.languageCode,
-        bio: profileDraft.value.bio.trim(),
-        avatarData: profileDraft.value.avatarData,
-        bannerData: profileDraft.value.bannerData,
-      }),
+    const result = await patchProfile({
+      displayName: name.trim(), username: username.trim(), country: region.region, regionCode,
+      preferredLanguage: languageCode, bio: bio.trim(),
     })
+    if (sessionStorage.getItem('echobridge-token') !== session) return
     applyUser(result.user)
-    notify('Profile saved', 'Your profile and translation preferences have been updated.')
+    notify('Profile saved', 'Your profile and language preferences have been updated.')
   } catch (error) {
     profileSaveError.value = error instanceof Error ? error.message : 'Could not save profile.'
-    notify('Could not save profile', profileSaveError.value, 'error')
   } finally {
     profileSaving.value = false
   }
 }
-function cancelProfileChanges() {
-  profileDraft.value = {
-    name: currentUser.value.name,
-    bio: currentUser.value.bio,
-    regionCode: currentUser.value.regionCode,
-    languageCode: currentUser.value.languageCode,
-    avatarData: currentUser.value.avatarData,
-    bannerData: currentUser.value.bannerData,
+
+async function saveProfileMedia(kind: ProfileImage, data: string) {
+  if (profileSaving.value || profileMediaSaving.value) throw new Error('Wait for the previous change to finish.')
+  const session = sessionStorage.getItem('echobridge-token')
+  profileMediaSaving.value = true
+  try {
+    const result = await patchProfile({ [kind === 'avatar' ? 'avatarData' : 'bannerData']: data })
+    if (sessionStorage.getItem('echobridge-token') !== session) return
+    applyUser(result.user, false)
+    const image = kind === 'avatar' ? 'Profile photo' : 'Profile background'
+    notify(image + (data ? ' saved' : ' removed'), 'Your profile images have been updated.')
+  } finally {
+    profileMediaSaving.value = false
   }
+}
+
+function cancelProfileChanges() {
+  profileDraft.value = editableProfile(currentUser.value)
   profileSaveError.value = ''
-}
-function statusLabel(status: Contact['status']) {
-  return status === 'busy' ? 'In a call' : status[0]!.toUpperCase() + status.slice(1)
-}
-function callTypeLabel(status: CallRecord['status']) {
-  return status === 'missed' ? 'Missed call' : status === 'incoming' ? 'Incoming call' : 'Outgoing call'
 }
 </script>
 
 <template>
-  <div v-if="authReady && isAuthenticated" :class="['app-shell', { 'sidebar-collapsed': sidebarCollapsed, 'theme-dark': theme === 'dark' }]">
-    <aside :class="['sidebar', { collapsed: sidebarCollapsed }]">
-      <button class="brand" type="button" @click="go('home')" aria-label="EchoBridge home">
-        <span class="brand-mark"><AudioLines :size="22" :stroke-width="2.4" /></span>
-        <span class="brand-name">echo<span>bridge</span></span>
-      </button>
-
-      <div class="sidebar-label">WORKSPACE</div>
-      <nav class="primary-nav" aria-label="Main navigation">
-        <button :class="['nav-item', { active: activePage === 'home' }]" @click="go('home')">
-          <LayoutDashboard :size="18" /><span>Overview</span>
-        </button>
-        <button :class="['nav-item', { active: activePage === 'contacts' }]" @click="go('contacts')">
-          <Users :size="18" /><span>Friends</span>
-        </button>
-        <button :class="['nav-item', { active: activePage === 'calls' }]" @click="go('calls')">
-          <Phone :size="18" /><span>Call history</span>
-        </button>
-      </nav>
-
-      <div class="sidebar-spacer"></div>
-      <div class="account-card">
-        <div class="account-profile-row">
-          <button class="account-profile" type="button" @click="go('profile')" :class="{ active: activePage === 'profile' }">
-            <span class="avatar avatar-user account-avatar">
-              <img v-if="currentUser.avatarData" :src="currentUser.avatarData" alt="" />
-              <span v-else>{{ userInitials }}</span>
-            </span>
-            <span class="account-info"><strong>{{ currentUser.name }}</strong><small>{{ currentUser.username }}</small></span>
-          </button>
-          <button class="account-logout-icon" type="button" aria-label="Sign out" title="Sign out" @click="confirmSignOut"><LogOut :size="17" /></button>
-        </div>
-      </div>
-    </aside>
+  <SetupPage v-if="showSetup" :theme="theme" :status="setupStatus"
+    :status-error="setupError" :complete="completeInstallation" @retry="loadInstallation" @toggle-theme="toggleTheme" />
+  <div v-else-if="authReady && isAuthenticated" :class="['app-shell', { 'sidebar-collapsed': sidebarCollapsed, 'theme-dark': theme === 'dark' }]">
+    <WorkspaceSidebar :collapsed="sidebarCollapsed" :page="activePage" :account="sidebarAccount"
+      :save-presence="savePresence" @toggle="sidebarCollapsed = !sidebarCollapsed" @navigate="go" @signout="confirmSignOut" />
 
     <main class="main-area">
-      <header class="topbar">
-        <div class="breadcrumb"><button class="icon-button sidebar-toggle" type="button" aria-label="Toggle sidebar" @click="sidebarCollapsed = !sidebarCollapsed"><Menu :size="19" /></button></div>
-        <div class="topbar-actions">
-          <button class="icon-button theme-toggle" type="button" :aria-label="theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'" :title="theme === 'dark' ? 'Light mode' : 'Dark mode'" @click="toggleTheme">
-            <Sun v-if="theme === 'dark'" :size="17" />
-            <Moon v-else :size="17" />
-            <span>{{ theme === 'dark' ? 'Light mode' : 'Dark mode' }}</span>
-          </button>
-        </div>
-      </header>
+      <WorkspaceTopBar :page="activePage" :translation-log="activePage === 'calls' && Boolean(selectedLog)"
+        :dark="theme === 'dark'" @navigate="go" @toggle-theme="toggleTheme" />
 
       <div class="page-content">
         <template v-if="activePage === 'home'">
           <section class="welcome-row">
             <div>
-              <h1>Good to see you, {{ currentUser.name.split(' ')[0] }}<span class="wave">✳</span></h1>
+              <h1>{{ greeting }}, {{ currentUser.name.split(' ')[0] }}</h1>
               <p class="page-subtitle">A little less distance. A lot more understanding.</p>
             </div>
           </section>
@@ -655,7 +911,7 @@ function callTypeLabel(status: CallRecord['status']) {
           <section class="content-grid">
             <div class="panel recent-panel">
               <div class="section-heading">
-                <div><h3>Recent calls</h3><p>Your conversations, at a glance.</p></div>
+                <div><h3>Recent calls</h3><p>Open a translation log from a recent call.</p></div>
                 <button class="text-button" type="button" @click="go('calls')">View all <ChevronRight :size="15" /></button>
               </div>
               <div class="call-list">
@@ -671,7 +927,8 @@ function callTypeLabel(status: CallRecord['status']) {
                     <PhoneMissed v-else :size="14" />
                     <span>{{ callTypeLabel(call.status) }}</span>
                   </div>
-                  <span class="call-duration">{{ call.duration }}</span>
+                  <CallLogButton v-if="call.hasTranscript" :contact="call.name" compact @open="openLog(call)" />
+                  <span v-else class="call-duration">{{ call.duration }}</span>
                 </div>
                 <div v-if="callHistory.length === 0" class="empty-inline">No calls yet. Your call activity will appear here.</div>
               </div>
@@ -690,19 +947,18 @@ function callTypeLabel(status: CallRecord['status']) {
                     <i :class="['presence', `presence-${person.status}`]"></i>
                   </span>
                   <div class="person-main"><strong>{{ person.name }}</strong><small>{{ person.flag }} {{ person.country }}</small></div>
-                  <button class="round-call-button" type="button" :disabled="person.status !== 'online'" :aria-label="`Call ${person.name}`" @click="startCall(person)"><Phone :size="15" /></button>
+                  <button class="round-call-button" type="button" :disabled="!isAvailable(person.status)" :aria-label="`Call ${person.name}`" @click="startCall(person)"><Phone :size="15" /></button>
                 </div>
               </div>
             </div>
           </section>
-          <div class="footer-note"><ShieldCheck :size="14" /> Your conversations are personal. EchoBridge doesn't store call transcripts in this prototype.</div>
         </template>
 
         <template v-else-if="activePage === 'contacts'">
-          <section class="friends-page">
+          <section class="friends-page" aria-labelledby="workspace-page-title">
             <div class="friends-heading">
-              <div><h1>Friends</h1><p class="page-subtitle">Your people, all in one place.</p></div>
-              <button class="button button-primary" type="button" @click="addFriendOpen = true"><Plus :size="17" /> Add friend</button>
+              <p class="page-subtitle">Your people, all in one place.</p>
+              <button class="button button-primary effect-goo add-friend-button" type="button" aria-label="Add friend" title="Add friend" @click="addFriendOpen = true"><span class="goo-liquid" aria-hidden="true"></span><Plus :size="19" aria-hidden="true" /><span class="add-friend-label">Add friend</span></button>
             </div>
             <div class="friends-toolbar">
               <div class="friends-tabs" role="tablist" aria-label="Friends sections">
@@ -714,16 +970,16 @@ function callTypeLabel(status: CallRecord['status']) {
             </div>
 
             <section v-if="friendViewFilter !== 'requests'" class="friends-list panel" aria-label="Friends list">
-              <div class="friends-list-heading"><span>{{ friendViewFilter === 'online' ? 'ONLINE' : 'ALL FRIENDS' }}</span><span>{{ visibleFriends.length }}</span></div>
+              <div class="friends-list-heading"><span>{{ friendViewFilter === 'online' ? 'Online' : 'All friends' }}</span><span>{{ visibleFriends.length }}</span></div>
               <div v-for="person in visibleFriends" :key="person.id" class="friend-list-row">
                 <span :class="['avatar friend-list-avatar', `avatar-${person.color}`]">
                   <img v-if="person.avatarData" :src="person.avatarData" alt="" />
                   <span v-else>{{ person.initials }}</span>
-                  <i :class="['presence', `presence-${person.status}`]"></i>
+                  <i :class="['presence', `presence-${person.status}`]" role="img" :aria-label="presenceLabel(person.status)" :title="presenceLabel(person.status)"></i>
                 </span>
-                <div class="friend-list-person"><strong>{{ person.name }}</strong><small>{{ person.username }} <span>·</span> {{ person.flag }} {{ person.country }}</small></div>
-                <span :class="['friend-presence', `friend-presence-${person.status}`]"><i></i>{{ statusLabel(person.status) }}</span>
-                <button class="friend-call-action" type="button" :disabled="person.status !== 'online'" :aria-label="`Call ${person.name}`" title="Start voice call" @click="startCall(person)"><Phone :size="17" /></button>
+                <div class="friend-list-person"><strong>{{ person.name }}</strong><small>{{ person.username }} <span>·</span> {{ person.flag }} {{ person.country }}</small>
+                </div>
+                <button class="friend-call-action" type="button" :disabled="!isAvailable(person.status)" :aria-label="`Call ${person.name}`" title="Start voice call" @click="startCall(person)"><Phone :size="17" /></button>
                 <button class="friend-more-action" type="button" :aria-label="`Remove ${person.name}`" title="Remove friend" @click="removeFriend(person)"><MoreHorizontal :size="18" /></button>
               </div>
               <div v-if="visibleFriends.length === 0" class="friends-empty">
@@ -764,116 +1020,19 @@ function callTypeLabel(status: CallRecord['status']) {
         
 
         <template v-else-if="activePage === 'calls'">
-          <section class="page-heading-row">
-            <div><div class="eyebrow"><span class="eyebrow-line"></span> YOUR CONVERSATIONS</div><h1>Call history</h1><p class="page-subtitle">The people you've connected with recently.</p></div>
-          </section>
-          <div class="panel call-history-panel">
-            <div class="section-heading"><div><h3>All calls</h3><p>Call details only. No audio or transcript recordings.</p></div><span class="toolbar-count">{{ callHistory.length }} records</span></div>
-            <div v-if="callHistory.length === 0" class="empty-inline">No call activity yet. Calls you make will be listed here.</div>
-            <div v-for="call in callHistory" :key="call.id" class="request-row history-request-row">
-              <span :class="['avatar avatar-medium', `avatar-${call.color}`]">
-                <img v-if="call.avatarData" :src="call.avatarData" alt="" />
-                <span v-else>{{ call.initials }}</span>
-              </span>
-              <div class="person-main">
-                <strong>{{ call.name }}</strong>
-                <small>{{ call.flag }} {{ call.country }} · {{ call.date }} · {{ call.duration }}</small>
-              </div>
-              <div :class="['call-status', `call-${call.status}`]">
-                <PhoneIncoming v-if="call.status === 'incoming'" :size="14" />
-                <PhoneOutgoing v-else-if="call.status === 'outgoing'" :size="14" />
-                <PhoneMissed v-else :size="14" />
-                <span>{{ callTypeLabel(call.status) }}</span>
-              </div>
-              <div class="request-actions history-actions">
-                <button class="icon-button small-button" type="button" :disabled="!contacts.some((contact) => contact.username === call.username)" :aria-label="`Call ${call.name}`" @click="startCall(contacts.find((contact) => contact.username === call.username)!)"><Phone :size="16" /></button>
-                <button class="icon-button small-button" type="button" :aria-label="`Delete call with ${call.name}`" title="Delete call record" @click="deleteCall(call)"><Trash2 :size="15" /></button>
-              </div>
-            </div>
-          </div>
+          <CallTranslationLog v-if="selectedLog" :call="selectedLog" :load="loadTranslationLog"
+            :language-name="languageName" @back="selectedLog = null" />
+          <CallHistory v-else :calls="callHistory" :can-call="canRedial"
+            @open="openLog" @call="redial" @remove="deleteCall" />
         </template>
 
         <template v-else-if="activePage === 'profile'">
-          <section class="page-heading-row profile-page-heading">
-            <div><h1>User Settings</h1><p class="page-subtitle">Manage your account and language preferences.</p></div>
-          </section>
-          <div class="user-settings-layout">
-            <nav class="user-settings-nav" aria-label="User settings sections">
-              <div class="user-settings-nav-label">USER SETTINGS</div>
-              <button :class="{ active: settingsSection === 'account' }" type="button" @click="settingsSection = 'account'"><Users :size="16" /> My Account</button>
-              <button :class="{ active: settingsSection === 'language' }" type="button" @click="settingsSection = 'language'"><Languages :size="16" /> Language & Region</button>
-            </nav>
-
-            <div class="user-settings-content">
-              <template v-if="settingsSection === 'account'">
-                <section class="panel profile-preview-card" aria-label="Profile preview">
-                  <button class="profile-cover profile-cover-click" type="button" aria-label="Change profile background" title="Change background" :style="profileDraft.bannerData ? { backgroundImage: `linear-gradient(90deg, #141a2a55, #141a2a10), url(${profileDraft.bannerData})` } : undefined" @click="selectProfileImage('banner')">
-                    <span class="cover-orbit cover-orbit-one"></span><span class="cover-orbit cover-orbit-two"></span>
-                    <span class="profile-cover-hint"><Camera :size="14" /> Change background</span>
-                  </button>
-                  <div class="profile-avatar-wrap">
-                    <button class="avatar profile-avatar profile-avatar-click" type="button" aria-label="Change profile picture" title="Change profile picture" @click="selectProfileImage('avatar')">
-                      <img v-if="profileDraft.avatarData" :src="profileDraft.avatarData" alt="" />
-                      <span v-else>{{ profileDraftInitials }}</span>
-                      <span class="profile-avatar-hover"><Camera :size="17" /></span>
-                    </button>
-                  </div>
-                  <div class="profile-identity">
-                    <h2>{{ profileDraft.name || 'Your name' }}</h2>
-                    <p>{{ currentUser.username }}</p>
-                    <p class="profile-preview-bio">{{ profileDraft.bio || 'Add a short introduction about yourself.' }}</p>
-                    <div class="profile-preview-meta">
-                      <span><Globe2 :size="14" /> {{ profileDraftRegion.flag }} {{ profileDraftRegion.region }}</span>
-                      <span><Languages :size="14" /> {{ profileDraftLanguage.name }}</span>
-                    </div>
-                  </div>
-                  <input ref="avatarPicker" class="visually-hidden" type="file" accept="image/png,image/jpeg,image/webp" @change="handleProfileImage($event, 'avatar')" />
-                  <input ref="bannerPicker" class="visually-hidden" type="file" accept="image/png,image/jpeg,image/webp" @change="handleProfileImage($event, 'banner')" />
-                  <div class="profile-image-actions">
-                    <button v-if="profileDraft.avatarData" class="profile-remove-image" type="button" @click="profileDraft.avatarData = ''">Remove photo</button>
-                    <button v-if="profileDraft.bannerData" class="profile-remove-image" type="button" @click="profileDraft.bannerData = ''">Remove background</button>
-                  </div>
-                </section>
-
-                <section class="panel profile-edit-panel">
-                  <div class="profile-section-heading">
-                    <div><h3>Profile information</h3><p>Choose how other people see you on EchoBridge.</p></div>
-                  </div>
-                  <label class="field-label">Display name<input v-model="profileDraft.name" class="text-input" maxlength="40" autocomplete="name" /></label>
-                  <label class="field-label">Username<div class="input-prefix"><span>@</span><input :value="currentUser.username.replace('@', '')" disabled /></div></label>
-                  <label class="field-label">About<textarea v-model="profileDraft.bio" class="text-input textarea-input" rows="3" maxlength="120"></textarea></label>
-                </section>
-              </template>
-
-              <template v-else>
-                <section class="panel profile-edit-panel language-settings-panel">
-                  <div class="profile-section-heading">
-                    <div><h3>Language & Region</h3><p>These settings define your translation experience.</p></div>
-                  </div>
-                  <label class="field-label">Country / Region<CustomSelect v-model="profileDraft.regionCode" :options="regionSelectOptions" /></label>
-                  <label class="field-label">Preferred language<CustomSelect v-model="profileDraft.languageCode" :options="languageSelectOptions" /></label>
-                  <p class="field-hint profile-language-hint">Incoming speech will be translated into this language during calls.</p>
-                </section>
-              </template>
-            </div>
-          </div>
+          <ProfileSettings v-model:draft="profileDraft" :profile="currentUser" :languages="languages" :dirty="profileDirty"
+            :form-saving="profileSaving" :media-saving="profileMediaSaving" :error="profileSaveError"
+            :save-media="saveProfileMedia" :change-password="changePassword" @save="saveProfile" @reset="cancelProfileChanges" />
+          <a v-if="!setupStatus?.geminiAvailable" class="button button-quiet" href="/setup">Set up live captions</a>
         </template>
       </div>
-      <Transition name="profile-save">
-        <div v-if="activePage === 'profile' && profileDirty" class="profile-save-bar" role="status" aria-live="polite">
-          <div class="profile-save-message">
-            <strong>Unsaved changes</strong>
-            <span>Do you want to save your changes?</span>
-            <small v-if="profileSaveError" class="profile-save-error" role="alert">{{ profileSaveError }}</small>
-          </div>
-          <div class="profile-save-actions">
-            <button class="button button-quiet" type="button" :disabled="profileSaving" @click="cancelProfileChanges">Cancel</button>
-            <button class="button button-primary" type="button" :disabled="profileSaving" @click="saveProfile">
-              <Check :size="16" /> {{ profileSaving ? 'Saving…' : 'Save Changes' }}
-            </button>
-          </div>
-        </div>
-      </Transition>
     </main>
 
     <Transition name="custom-alert">
@@ -924,43 +1083,26 @@ function callTypeLabel(status: CallRecord['status']) {
         <h2 id="incoming-title">{{ incomingCall.name }}</h2>
         <p class="dialog-copy">{{ incomingCall.flag }} {{ incomingCall.country }} · {{ incomingCall.language }}</p>
         <div class="incoming-actions">
-          <button class="incoming-decline" type="button" @click="declineIncomingCall"><PhoneOff :size="19" /> Decline</button>
-          <button class="incoming-accept" type="button" @click="acceptIncomingCall"><Phone :size="19" /> Accept</button>
+          <button class="incoming-decline" type="button" :disabled="callBusy" @click="endCall()"><PhoneOff :size="19" /> Decline</button>
+          <button class="incoming-accept" type="button" :disabled="callBusy" @click="acceptIncomingCall"><Phone :size="19" /> Accept</button>
         </div>
-        <p class="dialog-footnote"><ShieldCheck :size="14" /> Voice call only · No video or messaging</p>
+        <p v-if="callError" class="dialog-copy" role="alert">{{ callError }}</p>
       </section>
     </div>
 
-    <div v-if="activeCall" class="call-overlay">
-      <div class="call-window">
-        <header class="call-topbar"><button class="call-brand" type="button" @click="endCall"><span class="brand-mark"><AudioLines :size="18" /></span> echo<span>bridge</span></button><span class="call-encrypted"><ShieldCheck :size="14" /> Private call</span><button class="icon-button call-close" type="button" aria-label="Close call" @click="endCall"><X :size="19" /></button></header>
-        <div class="call-body">
-          <div class="call-participant">
-            <div :class="['avatar call-avatar', `avatar-${activeCall.color}`]">
-              <img v-if="activeCall.avatarData" :src="activeCall.avatarData" alt="" />
-              <span v-else>{{ activeCall.initials }}</span>
-              <span class="avatar-ring"></span>
-            </div>
-            <div class="call-name">{{ activeCall.name }}</div><div class="call-country">{{ activeCall.flag }} {{ activeCall.country }}</div>
-            <div class="call-state"><i :class="{ live: callStarted }"></i>{{ callStarted ? 'Connected · 00:18' : 'Calling...' }}</div>
-          </div>
-          <div class="translation-card">
-            <div class="translation-heading"><span><AudioLines :size="16" /> LIVE INTERPRETATION</span><span class="translation-live"><i></i> {{ callStarted ? 'DEMO LIVE' : 'PREVIEW' }}</span></div>
-            <div class="translation-language-row"><span>{{ activeCall.language.toUpperCase() }}</span><span class="language-arrow">→</span><span>{{ preferredLanguage.name.toUpperCase() }}</span></div>
-            <div class="caption-block"><small>ORIGINAL SPEECH</small><p>Hey! It's really nice to finally meet you. How has your day been?</p></div>
-            <div class="caption-block translated"><small>TRANSLATION · {{ preferredLanguage.name.toUpperCase() }}</small><p>Halo! Senang akhirnya bisa bertemu denganmu. Bagaimana harimu?</p></div>
-            <div class="translation-footnote"><Languages :size="13" /> Example subtitles · Translation engine not connected</div>
-          </div>
-        </div>
-        <footer class="call-controls">
-          <button :class="['call-control', { selected: microphoneMuted }]" type="button" @click="microphoneMuted = !microphoneMuted"><span><MicOff v-if="microphoneMuted" :size="20" /><Mic v-else :size="20" /></span><small>{{ microphoneMuted ? 'Unmute' : 'Mute' }}</small></button>
-          <button :class="['call-control', { selected: !speakerEnabled }]" type="button" @click="speakerEnabled = !speakerEnabled"><span><Volume2 :size="20" /></span><small>Speaker</small></button>
-          <button class="end-call-button" type="button" @click="endCall"><PhoneOff :size="21" /></button>
-          <button class="call-control" type="button" @click="activeCall = null; go('contacts')"><span><Users :size="20" /></span><small>Friends</small></button>
-        </footer>
-        <div v-if="!callStarted" class="call-connect-bar"><span>This is a visual call demo. No microphone or network connection is started.</span><button class="button button-primary" type="button" @click="connectCall"><PhoneCall :size="15" /> Simulate connected call</button></div>
-      </div>
-    </div>
+    <VoiceCall v-if="voiceCall && callPeer && !incomingCall" :key="voiceCall.id" :call-id="voiceCall.id"
+      :participant="callPeer" :accepted="voiceCall.accepted"
+      :captions-available="Boolean(setupStatus?.geminiAvailable)" :open-caption-socket="openCaptionSocket"
+      :ending="callBusy" :error="callError" :load-token="loadCallToken" :mark-ready="markCallReady" @end="endCall" />
+
+    <svg class="button-filter" aria-hidden="true">
+      <defs>
+        <filter id="button-goo">
+          <feGaussianBlur in="SourceGraphic" stdDeviation="3" result="blur" />
+          <feColorMatrix in="blur" type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 15 -6" />
+        </filter>
+      </defs>
+    </svg>
   </div>
   <main v-else-if="authReady" :class="['auth-screen', theme === 'dark' ? 'theme-dark' : 'theme-light']">
     <section class="auth-brand-panel">
@@ -973,6 +1115,7 @@ function callTypeLabel(status: CallRecord['status']) {
       
     </section>
     <section class="auth-form-panel">
+      <div class="auth-theme-row"><ThemeToggle :dark="theme === 'dark'" @toggle="toggleTheme" /></div>
       <div class="auth-form-wrap">
         <h2>{{ authMode === 'register' ? 'Create your account' : 'Sign in to EchoBridge' }}</h2>
         <p class="auth-subtitle">{{ authMode === 'register' ? 'Your next conversation could cross a border.' : 'Pick up where your conversations left off.' }}</p>
@@ -992,7 +1135,7 @@ function callTypeLabel(status: CallRecord['status']) {
           </template>
           <p v-if="authError" class="auth-error">{{ authError }}</p>
           <p v-if="authSuccess" class="auth-success">{{ authSuccess }}</p>
-          <button class="button button-primary button-full auth-submit" type="submit" :disabled="authBusy">{{ authBusy ? 'Please wait…' : authMode === 'register' ? 'Create account' : 'Sign in' }} <ChevronRight :size="17" /></button>
+          <button class="button button-primary button-full auth-submit effect-fill" type="submit" :disabled="authBusy">{{ authBusy ? 'Please wait…' : authMode === 'register' ? 'Create account' : 'Sign in' }} <ChevronRight :size="17" /></button>
         </form>
         <p class="auth-legal">By continuing, you agree to use EchoBridge respectfully and responsibly.</p>
         <p class="auth-reset-note">Development mode · Accounts and data reset when the API server stops.</p>
